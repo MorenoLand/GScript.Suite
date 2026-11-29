@@ -684,10 +684,11 @@ func (a *App) movieItemBounds(c *ui.Context, an *gani.Animation, it *gani.MovieI
 		if text == "" {
 			return image.Rectangle{}
 		}
-		size := movieTextSize(state, zoom)
+		px := int(movieTextSize(state, zoom))
+		size := c.Gtx.Metric.PxToSp(px)
 		m := c.Fonts.Measure(c.Gtx, text, size, movieFontFamily(state["font"], c.Metrics.FontName), 1<<20, ui.AlignStart)
 		w := max(1, m.X)
-		h := max(c.Gtx.Metric.Sp(size), m.Y)
+		h := max(px, m.Y)
 		x0 := ox
 		switch {
 		case movieBoolFromState(state, "centered", false):
@@ -742,9 +743,9 @@ func (a *App) drawMovieTextItem(c *ui.Context, state map[string]string, ox, oy, 
 	if text == "" {
 		return
 	}
-	size := movieTextSize(state, viewZoom)
+	px := int(movieTextSize(state, viewZoom))
+	size := c.Gtx.Metric.PxToSp(px)
 	family := movieFontFamily(state["font"], c.Metrics.FontName)
-	px := c.Gtx.Metric.Sp(size)
 	centered := movieBoolFromState(state, "centered", false)
 	right := movieBoolFromState(state, "rightaligned", false)
 	lines := []string{text}
@@ -833,7 +834,7 @@ func (a *App) renderMovie(c *ui.Context, r image.Rectangle, an *gani.Animation, 
 		}
 		scaled := pushGaniZoom(c.Ops(), image.Pt(cx, cy), zoom)
 		if chat := state["chat"]; chat != "" && strings.EqualFold(firstNonEmpty(it.Kind, "CHAR"), "CHAR") {
-			x, y := cx+int(dx)+16, cy+int(dy)-3
+			x, y := cx+int(dx)+24, cy+int(dy)-3
 			chats = append(chats, func() { drawMovieLabel(c, chat, x, y, 1, true) })
 			delete(state, "chat")
 		}
@@ -970,16 +971,16 @@ func (a *App) drawMovieItem(c *ui.Context, an *gani.Animation, gv *ganiView, it 
 			restore()
 		}
 		if label := firstNonEmpty(state["name"], it.Name); label != "" && gv != nil && movieNamedAni.MatchString(strings.ToLower(name)) {
-			drawMovieLabel(c, label, ox+20*zoom, oy+58*zoom, zoom, false)
+			drawMovieLabel(c, label, ox+24*zoom, oy+58*zoom, zoom, false)
 		}
 		if chat := state["chat"]; chat != "" {
-			drawMovieLabel(c, chat, ox+16*zoom, oy-3*zoom, zoom, true)
+			drawMovieLabel(c, chat, ox+24*zoom, oy-3*zoom, zoom, true)
 		}
 	}
 }
 
 func drawMovieLabel(c *ui.Context, label string, x, y, zoom int, above bool) {
-	size := unit.Sp(20 * zoom)
+	size := c.Gtx.Metric.PxToSp(20 * zoom)
 	m := c.Fonts.Measure(c.Gtx, label, size, "TempusSansITC", 1<<20, ui.AlignCenter)
 	left, top := x-m.X/2, y-m.Y/2
 	if above {
