@@ -51,12 +51,6 @@ GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/GSuite2.wasm .
 cd web && python -m http.server 8080
 ```
 
-Tests:
-
-```sh
-go test ./...
-```
-
 ## "Legal Stoof"
 
 This is a fan project, not affiliated with [GraalOnline](https://www.graalonline.com) or [ToonsLab](https://www.toonslab.com). Some default images, sprites, and the favicon included here come with the official Graal client. All Graal-related assets belong to their respective owners. This project makes no money and is for educational/fan purposes only.

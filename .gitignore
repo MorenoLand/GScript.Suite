@@ -7,3 +7,4 @@ web/GSuite2.wasm
 .DS_Store
 Thumbs.db
 node_modules/
+*_test.go
