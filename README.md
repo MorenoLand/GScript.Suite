@@ -1,59 +1,64 @@
-# Native Go editor suite for animation and tile-based level files
+# Native editor suite for animations and tile-based levels
 
-GScript.Suite2 is a Gio desktop and WASM editor suite built without a webview. It
-edits Gani animations, `.nw` / legacy level files, GMap terrain worlds, particle
-emitters and GS1/GS2 scripts. The window chrome, tabs, panels, dialogs, canvas
-editors and code editor are all native Gio widgets.
+A Gani animation editor and a level editor in one interface, with world, particle and script tools. Runs natively on Windows, macOS and Linux, and in the browser as WebAssembly. Built on Stefan/39sters level editor work.
 
-## Build
+![Level editor with a level and tileset open](docs/screenshot.png)
 
-    go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/GSuite2.exe .
-    GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o bin/GSuite2.wasm .
-    cp bin/GSuite2.wasm web/
+## Download
 
-Desktop builds keep media external in `bin/data` so the executable stays small:
+Get the build for your system from the [latest release](https://github.com/MorenoLand/GScript.Suite/releases/latest). Installed copies update themselves from the same releases.
 
-    robocopy assets\data bin\data /E
+| System | File |
+| --- | --- |
+| Windows (x64) | `GSuite-windows-amd64.exe` |
+| macOS (Intel) | `GSuite-darwin-amd64.zip` |
+| Linux (x64, Debian/Ubuntu) | `GSuite-linux-amd64.deb` |
 
-The only executable artifact is `bin/GSuite2.exe`.
+## Tools
 
-Linux, macOS and Android builds use the same package and need the platform
-toolchain required by Gio (`CGO_ENABLED=1` and the platform C compiler; Android
-also needs `gomobile` and the NDK):
+| Tool | What it does |
+| --- | --- |
+| Gani editor | Edit `.gani` animations, sprites, effects, sounds and Movie Mode scenes, and export GIF or video previews |
+| Level editor | Build `.nw`, `.graal` and `.zelda` levels with layers, NPC scripts, tiles and objects, and try them in play mode |
+| Level generator | Paint a terrain map, then generate linked `.nw` levels and a `.gmap` |
+| GMAP generator | Assemble and save connected world maps |
+| ParticleEmu | Preview GS2 particle effects with raw code, visual and node graph editors |
+| Setshape2 / setimgpart editor | Build tile shapes and generate GS1 or GS2 output |
+| Code beautifier | Format GraalScript code |
+| Theme editor | Restyle the editor with custom CSS |
+| GScript reference | Look up GraalScript functions from api.gscript.dev and search your own script folders |
+| MCP server | Let AI agents drive the desktop app to build content and view the results; see [docs/mcp.md](docs/mcp.md) |
 
-    GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -o bin/GSuite2-linux .
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -o bin/GSuite2-macos .
-    gomobile build -target=android ./...
+## Build from source
 
-For the browser build, serve `web/` over HTTP:
+Requires Go 1.26 or newer.
 
-    cd web
-    python -m http.server 8080
+```sh
+go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/GSuite.exe .   # Windows
+go build -trimpath -ldflags="-s -w" -o bin/GSuite .                     # macOS, Linux
+```
 
-## Tests
+macOS and Linux builds need `CGO_ENABLED=1` and a C compiler. On Debian and Ubuntu:
 
-    go test ./...
+```sh
+sudo apt-get install gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+```
 
-The test suite parses every bundled Gani, byte-compares the `.nw` serializer
-against the Suite output, renders the full shell, level editor, animation editor,
-particle emulator, script editor and utility tools through Gio's headless GPU
-backend, and checks the level, animation and particle formats.
+Browser build:
 
-## Layout
+```sh
+GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/GSuite2.wasm .
+cd web && python -m http.server 8080
+```
 
-    assets/    embedded fonts, images, ganis, levels, sounds and icons
-    theme/     colour tokens and metrics from the Suite stylesheet
-    ui/        immediate-mode Gio widgets and text shaping
-    levelfmt/  NW, legacy level and GRMAP terrain formats
-    level/     native level document and renderer
-    gani/      Gani parser, renderer and GIF export
-    particle/  emitter parser and runtime
-    script/    GS1/GS2 syntax highlighting
-    fsutil/    desktop and browser file writes
-    app/       window chrome, tabs, editors, dialogs and tools
+Tests:
 
-## Platform notes
+```sh
+go test ./...
+```
 
-Desktop windows are frameless: the 32px title bar, drag region and window
-buttons are drawn by the application. Browser builds render the same chrome into
-the page canvas; downloads are used for save operations.
+## "Legal Stoof"
+
+This is a fan project, not affiliated with [GraalOnline](https://www.graalonline.com) or [ToonsLab](https://www.toonslab.com). Some default images, sprites, and the favicon included here come with the official Graal client. All Graal-related assets belong to their respective owners. This project makes no money and is for educational/fan purposes only.
+
+If you're a copyright holder and want something removed, contact [denveous@moreno.land](mailto:denveous@moreno.land) and I'll take it down.
