@@ -42,47 +42,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10.14.0
-
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Install Linux WebView dependencies
+      - name: Install Linux Gio dependencies
         if: matrix.goos == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgtk-4-dev libwebkitgtk-6.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-
-      - name: Install Wails CLI (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $version = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@$version"
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
-
-      - name: Install Wails CLI (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@${version}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
+          sudo apt-get install -y gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
 
       - name: Install UPX
         if: matrix.goos == 'windows'
@@ -93,33 +63,7 @@ jobs:
 
       - name: Build
         shell: bash
-        run: wails3 build GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}
-
-      - name: Package macOS app
-        if: matrix.goos == 'darwin'
-        shell: bash
-        run: |
-          set -euo pipefail
-          wails3 package GOOS=darwin GOARCH=amd64
-          test -d bin/GSuite.app
-          ditto -c -k --sequesterRsrc --keepParent bin/GSuite.app bin/GSuite-darwin-amd64.zip
-          test "$(zipinfo -1 bin/GSuite-darwin-amd64.zip | awk -F/ 'NF {print $1}' | sort -u | grep -c '^GSuite.app$')" -eq 1
-
-      - name: Package Linux deb
-        if: matrix.goos == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          GOARCH=amd64 wails3 tool package -name GSuite -format deb -config ./build/linux/nfpm/nfpm.yaml -out ./bin
-          shopt -s nullglob
-          debs=(bin/*.deb)
-          test "${#debs[@]}" -eq 1
-          mv "${debs[0]}" bin/GSuite-linux-amd64.deb
-
-      - name: Name Windows executable
-        if: matrix.goos == 'windows'
-        shell: pwsh
-        run: Move-Item -LiteralPath bin\GSuite.exe -Destination bin\GSuite-windows-amd64.exe
+        run: bash packaging/build.sh
 
       - name: Upload exact CI artifact
         uses: actions/upload-artifact@v7
