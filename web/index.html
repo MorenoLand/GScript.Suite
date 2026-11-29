@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="favicon.png">
+<title>GSuite</title>
+<style>
+html,body{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#1a1a1a}
+body{font-family:monospace;color:#e0e0e0}
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#1a1a1a;color:#e0e0e0;font:12px monospace;z-index:10}
+canvas{display:block;position:fixed !important;inset:0;width:100vw !important;height:100vh !important;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<div id="boot">Loading GSuite...</div>
+<script src="wasm_exec.js"></script>
+<script>
+window.gsuite2RecordWebM = async function(width, height, fps, frames, delays, filename) {
+  const done = (ok, msg) => { try { if (window.gsuite2WebMDone) window.gsuite2WebMDone(ok, msg); } catch (e) {} };
+  try {
+    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw new Error('MediaRecorder is not available in this browser');
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    const stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    const mime = ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+    const chunks = [];
+    const recorder = new MediaRecorder(stream, {mimeType: mime});
+    const finished = new Promise((resolve, reject) => {
+      recorder.onstop = () => resolve(new Blob(chunks, {type: mime}));
+      recorder.onerror = e => reject(recorder.error || e.error || new Error('MediaRecorder failed'));
+    });
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.start();
+    for (let i = 0; i < frames.length; i++) {
+      const blob = new Blob([frames[i]], {type: 'image/png'});
+      const bmp = await createImageBitmap(blob);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(bmp, 0, 0);
+      if (bmp.close) bmp.close();
+      if (track.requestFrame) track.requestFrame();
+      const wait = delays && delays[i] ? delays[i] : Math.round(1000 / Math.max(1, fps));
+      await new Promise(r => setTimeout(r, Math.max(10, wait)));
+    }
+    recorder.stop();
+    const blob = await finished;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    done(true, filename);
+  } catch (e) {
+    done(false, String(e && e.message || e));
+  }
+};
+const go = new Go();
+window.addEventListener("keydown", e => {
+  if (!window.gsuite2Key) return;
+  if (e.ctrlKey && e.shiftKey && e.code === "BracketLeft") {
+    e.preventDefault();
+    if (!e.repeat) window.gsuite2Key("DebugOverlay", "down");
+    return;
+  }
+  if (["Escape", "F1", "F4", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    e.preventDefault();
+    window.gsuite2Key(e.key, "down");
+  }
+});
+window.addEventListener("keyup", e => {
+  if (!window.gsuite2Key) return;
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+    window.gsuite2Key(e.key, "up");
+  }
+});
+document.addEventListener("pointerdown", () => {
+  const t = document.querySelector("textarea");
+  if (t) { t.focus(); return; }
+  const c = document.querySelector("canvas");
+  if (c) { c.tabIndex = 0; c.focus(); }
+});
+WebAssembly.instantiateStreaming(fetch("GSuite2.wasm"), go.importObject).then(r => {
+  document.getElementById("boot").remove();
+  go.run(r.instance);
+  setTimeout(() => {
+    const t = document.querySelector("textarea");
+    if (t) { t.focus(); return; }
+    const c = document.querySelector("canvas");
+    if (c) { c.tabIndex = 0; c.focus(); }
+  }, 400);
+}).catch(err => {
+  document.getElementById("boot").textContent = "Failed to start: " + err;
+});
+</script>
+</body>
+</html>

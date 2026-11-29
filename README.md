@@ -1,24 +1,59 @@
-# A web-based editor suite for animations and levels
+# Native Go editor suite for animation and tile-based level files
 
-Includes a Gani animation editor (.gani) and a level editor (.nw), merged into a single interface. Built on Stefan/39sters level editor work. Work in progress.
+GScript.Suite2 is a Gio desktop and WASM editor suite built without a webview. It
+edits Gani animations, `.nw` / legacy level files, GMap terrain worlds, particle
+emitters and GS1/GS2 scripts. The window chrome, tabs, panels, dialogs, canvas
+editors and code editor are all native Gio widgets.
 
-![GSuite](./gsuite.png)
+## Build
 
-## Tools and Features
+    go build -trimpath -ldflags="-s -w -H=windowsgui" -o bin/GSuite2.exe .
+    GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o bin/GSuite2.wasm .
+    cp bin/GSuite2.wasm web/
 
-- **GANI Animation Editor**: edit `.gani` animations, sprites, effects, sounds, Movie Mode scenes, and export GIF/MP4 previews.
-- **Level Editor**: build `.nw`, `.graal`, and `.zelda` levels with layers, NPC scripts, tiles, objects, and an in-editor play mode.
-- **Level Generator**: paint a terrain map, then generate linked `.nw` levels and a `.gmap`; includes draw/fill tools, example maps, docs, and map import/export.
-- **GMAP Generator**: assemble and save connected world maps.
-- **ParticleEmu**: test GS2 particle effects in a live preview with raw-code and visual-editor views.
-- **Setshape2/setimgpart Editor**: build tile shapes and generate GS1 or GS2 `setshape2` and `setimgpart` output.
-- **Code Beautifier**: format GraalScript code.
-- **Custom CSS Theme Editor**: customize the suite's editor appearance.
-- **GScript Reference**: look up GraalScript functions at api.gscript.dev and search folders of your own scripts.
-- **MCP Server**: lets AI agents (Claude Code, Claude Desktop, Cursor, ...) drive the desktop app to build levels, gmaps, NPC scripts, animations and particle effects, and see the results as screenshots. It can also pass on the tools of Remote Control, so an agent can send what it built to a live server. See [docs/mcp.md](./docs/mcp.md).
+Desktop builds keep media external in `bin/data` so the executable stays small:
 
-## "Legal Stoof"
+    robocopy assets\data bin\data /E
 
-This is a fan project, not affiliated with [GraalOnline](https://www.graalonline.com) or [ToonsLab](https://www.toonslab.com). Some default images, sprites, and the favicon included here come with the official Graal client. All Graal-related assets belong to their respective owners. This project makes no money and is for educational/fan purposes only.
+The only executable artifact is `bin/GSuite2.exe`.
 
-If you're a copyright holder and want something removed, contact [denveous@moreno.land](mailto:denveous@moreno.land) and I'll take it down.
+Linux, macOS and Android builds use the same package and need the platform
+toolchain required by Gio (`CGO_ENABLED=1` and the platform C compiler; Android
+also needs `gomobile` and the NDK):
+
+    GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -o bin/GSuite2-linux .
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -o bin/GSuite2-macos .
+    gomobile build -target=android ./...
+
+For the browser build, serve `web/` over HTTP:
+
+    cd web
+    python -m http.server 8080
+
+## Tests
+
+    go test ./...
+
+The test suite parses every bundled Gani, byte-compares the `.nw` serializer
+against the Suite output, renders the full shell, level editor, animation editor,
+particle emulator, script editor and utility tools through Gio's headless GPU
+backend, and checks the level, animation and particle formats.
+
+## Layout
+
+    assets/    embedded fonts, images, ganis, levels, sounds and icons
+    theme/     colour tokens and metrics from the Suite stylesheet
+    ui/        immediate-mode Gio widgets and text shaping
+    levelfmt/  NW, legacy level and GRMAP terrain formats
+    level/     native level document and renderer
+    gani/      Gani parser, renderer and GIF export
+    particle/  emitter parser and runtime
+    script/    GS1/GS2 syntax highlighting
+    fsutil/    desktop and browser file writes
+    app/       window chrome, tabs, editors, dialogs and tools
+
+## Platform notes
+
+Desktop windows are frameless: the 32px title bar, drag region and window
+buttons are drawn by the application. Browser builds render the same chrome into
+the page canvas; downloads are used for save operations.

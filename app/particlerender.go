@@ -1,0 +1,225 @@
+package app
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/gif"
+	"math"
+	"strings"
+	"time"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/basicfont"
+	"golang.org/x/image/math/fixed"
+
+	"github.com/MorenoLand/GScript.Suite2/assets"
+	"github.com/MorenoLand/GScript.Suite2/particle"
+)
+
+type particleAnimation struct {
+	frames []*image.RGBA
+	ends   []int
+}
+
+var particleAnimations = map[string]*particleAnimation{}
+var particleTexts = map[string]*image.RGBA{}
+
+// particleGif decodes an animated particle image, turning its dark pixels into transparency.
+func particleGif(data []byte) *particleAnimation {
+	g, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil || len(g.Image) == 0 {
+		return nil
+	}
+	canvas := image.NewNRGBA(image.Rect(0, 0, g.Config.Width, g.Config.Height))
+	out, elapsed := &particleAnimation{}, 0
+	wipe := func(r image.Rectangle) {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				canvas.SetNRGBA(x, y, color.NRGBA{})
+			}
+		}
+	}
+	for i, frame := range g.Image {
+		disposal := byte(0)
+		if i < len(g.Disposal) {
+			disposal = g.Disposal[i]
+		}
+		if i > 0 && g.Disposal[i-1] < gif.DisposalBackground {
+			for _, c := range g.Image[i-1].Palette {
+				if _, _, _, alpha := c.RGBA(); alpha == 0 {
+					wipe(g.Image[i-1].Rect)
+					break
+				}
+			}
+		}
+		restore := append([]byte(nil), canvas.Pix...)
+		for y := frame.Rect.Min.Y; y < frame.Rect.Max.Y; y++ {
+			for x := frame.Rect.Min.X; x < frame.Rect.Max.X; x++ {
+				c := color.NRGBAModel.Convert(frame.At(x, y)).(color.NRGBA)
+				bright := float64(max(c.R, c.G, c.B))
+				if c.A == 0 || bright < 24 {
+					continue
+				}
+				white := max(0, min(0.65, (bright-80)/175))
+				lift := func(v uint8) uint8 { return uint8(math.Round(float64(v) + (255-float64(v))*white)) }
+				canvas.SetNRGBA(x, y, color.NRGBA{lift(c.R), lift(c.G), lift(c.B), uint8(math.Round(math.Pow(max(0, min(1, (bright-32)/160)), 1.35) * 255))})
+			}
+		}
+		shown := image.NewRGBA(canvas.Rect)
+		for y := range canvas.Rect.Dy() {
+			for x := range canvas.Rect.Dx() {
+				shown.Set(x, y, canvas.NRGBAAt(x, y))
+			}
+		}
+		delay := 100
+		if i < len(g.Delay) && g.Delay[i] > 0 {
+			delay = g.Delay[i] * 10
+		}
+		elapsed += max(1000/30, delay)
+		out.frames, out.ends = append(out.frames, shown), append(out.ends, elapsed)
+		switch disposal {
+		case gif.DisposalBackground:
+			wipe(frame.Rect)
+		case gif.DisposalPrevious:
+			copy(canvas.Pix, restore)
+		}
+	}
+	return out
+}
+
+func particleImage(name string) image.Image {
+	if name == "" {
+		return nil
+	}
+	gifName := strings.HasSuffix(strings.ToLower(name), ".gif")
+	if anim, ok := particleAnimations[name]; ok && anim != nil {
+		at := int(time.Now().UnixMilli() % int64(anim.ends[len(anim.ends)-1]))
+		for i, end := range anim.ends {
+			if at < end {
+				return anim.frames[i]
+			}
+		}
+		return anim.frames[len(anim.frames)-1]
+	}
+	for _, cand := range []string{"images/particleemu/" + name, "images/" + name, name} {
+		if gifName {
+			if _, tried := particleAnimations[name]; !tried {
+				if data, err := assets.Read(cand); err == nil {
+					if anim := particleGif(data); anim != nil {
+						particleAnimations[name] = anim
+						return anim.frames[0]
+					}
+				}
+			}
+		}
+		if img, err := assets.Image(cand); err == nil && img != nil {
+			return img
+		}
+	}
+	return nil
+}
+
+func particleText(text string) *image.RGBA {
+	if img := particleTexts[text]; img != nil {
+		return img
+	}
+	face := basicfont.Face7x13
+	img := image.NewRGBA(image.Rect(0, 0, max(1, font.MeasureString(face, text).Ceil()), face.Height))
+	(&font.Drawer{Dst: img, Src: image.White, Face: face, Dot: fixed.P(0, face.Ascent)}).DrawString(text)
+	if len(particleTexts) > 128 {
+		clear(particleTexts)
+	}
+	particleTexts[text] = img
+	return img
+}
+
+func insidePolygon(points []float64, x, y float64) (inside bool) {
+	for i, j := 0, len(points)/2-1; i < len(points)/2; j, i = i, i+1 {
+		ax, ay, bx, by := points[i*2]*16, points[i*2+1]*16, points[j*2]*16, points[j*2+1]*16
+		if (ay > y) != (by > y) && x < (bx-ax)*(y-ay)/(by-ay)+ax {
+			inside = !inside
+		}
+	}
+	return inside
+}
+
+// drawParticles paints a system with its emitter coordinates starting at the given pixel and scaled by view.
+func drawParticles(img *image.RGBA, system *particle.System, originX, originY, view float64) {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	system.Each(func(pt *particle.Particle, single bool) {
+		unit := func(v float64) float64 {
+			if single {
+				return float64(uint8(int(math.Round(max(0, v)*255)))) / 255
+			}
+			return clamp01(v)
+		}
+		alpha := unit(pt.CurAlpha)
+		zx, zy := pt.CurZoom*pt.StretchX*view, pt.CurZoom*pt.StretchY*view
+		if pt.CurZoom <= 0 || pt.CurAlpha <= 0 || alpha <= 0 || zx == 0 || zy == 0 {
+			return
+		}
+		red, green, blue := unit(pt.CurRed), unit(pt.CurGreen), unit(pt.CurBlue)
+		cx, cy, angle := originX+pt.X*16*view, originY+(pt.Y-pt.Z)*16*view, -pt.CurRotation
+		var x0, y0, x1, y1 float64
+		var sample func(u, v float64) color.RGBA
+		solid := color.RGBA{uint8(255 * red), uint8(255 * green), uint8(255 * blue), 255}
+		if source := particleImage(pt.Image); source != nil {
+			b := source.Bounds()
+			x1, y1 = float64(b.Dx())/2, float64(b.Dy())/2
+			x0, y0, angle = -x1, -y1, pt.CurRotation
+			cx, cy = cx+x1*view, cy+y1*view
+			if strings.HasSuffix(strings.ToLower(pt.Image), ".gif") {
+				sample = func(u, v float64) color.RGBA {
+					c := color.RGBAModel.Convert(source.At(b.Min.X+int(u-x0), b.Min.Y+int(v-y0))).(color.RGBA)
+					return color.RGBA{uint8(float64(c.R) * red), uint8(float64(c.G) * green), uint8(float64(c.B) * blue), c.A}
+				}
+			} else {
+				tinted := particleTinted(source, pt.Image, red, green, blue, 1)
+				sample = func(u, v float64) color.RGBA { return tinted.RGBAAt(int(u-x0), int(v-y0)) }
+			}
+		} else if len(pt.Polygon) >= 6 {
+			for i := 0; i+1 < len(pt.Polygon); i += 2 {
+				x0, y0, x1, y1 = min(x0, pt.Polygon[i]*16), min(y0, pt.Polygon[i+1]*16), max(x1, pt.Polygon[i]*16), max(y1, pt.Polygon[i+1]*16)
+			}
+			sample = func(u, v float64) color.RGBA {
+				if insidePolygon(pt.Polygon, u, v) {
+					return solid
+				}
+				return color.RGBA{}
+			}
+		} else if pt.Text != "" {
+			mask := particleText(pt.Text)
+			x1, y1 = float64(mask.Rect.Dx()), float64(mask.Rect.Dy())
+			sample = func(u, v float64) color.RGBA {
+				a := float64(mask.RGBAAt(int(u), int(v)).A)
+				return color.RGBA{uint8(a * red), uint8(a * green), uint8(a * blue), uint8(a)}
+			}
+		} else {
+			return
+		}
+		cosA, sinA := math.Cos(angle), math.Sin(angle)
+		left, top, right, bottom := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for _, corner := range [4][2]float64{{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}} {
+			sx, sy := corner[0]*zx, corner[1]*zy
+			px, py := cx+sx*cosA-sy*sinA, cy+sx*sinA+sy*cosA
+			left, top, right, bottom = min(left, px), min(top, py), max(right, px), max(bottom, py)
+		}
+		scale := uint32(math.Round(alpha * 255))
+		for y := max(0, int(math.Floor(top))); y < min(h, int(math.Ceil(bottom))); y++ {
+			for x := max(0, int(math.Floor(left))); x < min(w, int(math.Ceil(right))); x++ {
+				dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
+				u, v := (dx*cosA+dy*sinA)/zx, (-dx*sinA+dy*cosA)/zy
+				if u < x0 || u >= x1 || v < y0 || v >= y1 {
+					continue
+				}
+				c := sample(u, v)
+				if c.A == 0 {
+					continue
+				}
+				src := [4]byte{byte(uint32(c.R) * scale / 255), byte(uint32(c.G) * scale / 255), byte(uint32(c.B) * scale / 255), byte(uint32(c.A) * scale / 255)}
+				blendParticlePixel(img.Pix[y*img.Stride+x*4:y*img.Stride+x*4+4], src[:], pt.Mode, pt.CurAlpha)
+			}
+		}
+	})
+}
