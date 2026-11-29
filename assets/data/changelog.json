@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.0.1",
+    "date": "2026-11-29",
+    "tag": "GSuite",
+    "changes": [
+      "Movie mode chat and names are centered on their actor and keep their size on scaled displays"
+    ]
+  },
+  {
     "version": "1.0.0",
     "date": "2026-11-29",
     "tag": "GSuite",
