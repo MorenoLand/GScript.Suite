@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"runtime/debug"
 	"time"
 
 	gioapp "gioui.org/app"
@@ -17,6 +18,8 @@ func main() {
 	if bridgeRequested() {
 		return
 	}
+	debug.SetGCPercent(40)
+	time.AfterFunc(3*time.Second, debug.FreeOSMemory)
 	go func() {
 		w := new(gioapp.Window)
 		w.Option(
@@ -57,7 +60,7 @@ func main() {
 				a.SaveSession()
 				a.Unlock()
 				stopMCP(a)
-				return
+				os.Exit(0)
 			case gioapp.FrameEvent:
 				a.Lock()
 				gtx := gioapp.NewContext(&ops, e)
