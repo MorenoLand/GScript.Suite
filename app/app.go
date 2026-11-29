@@ -207,7 +207,6 @@ type App struct {
 	peBusy              bool
 	peStatus            string
 	webmTarget          int
-	showGaniDefault     bool
 	showGaniImport      bool
 	colorDlg            *colorDialog
 	colorSeed           int
@@ -224,9 +223,6 @@ type App struct {
 	geCrop              bool
 	geStatus            string
 	geBusy              bool
-	gdKey               ui.InputState
-	gdValue             ui.InputState
-	gdNew               bool
 	player              playerSettings
 	playerBackup        playerSettings
 	settingsKBScroll    ui.ScrollState
@@ -951,9 +947,6 @@ func (a *App) drawOverlays(c *ui.Context, window image.Rectangle) {
 	}
 	if a.showParticleExp {
 		a.drawParticleExport(c, body)
-	}
-	if a.showGaniDefault {
-		a.drawGaniDefaultDialog(c, body)
 	}
 	if a.colorDlg != nil {
 		defer a.drawColorDialog(c, body)

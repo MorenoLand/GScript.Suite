@@ -121,7 +121,7 @@ func keybindString(ke key.Event) string {
 }
 
 func (a *App) anyModal() bool {
-	return a.showAbout || a.showSettings || a.showOpen || a.showSaveAs || a.showNewFile || a.showDefaults || a.showGmap || a.showPlayer || a.showConfirm || a.showParticleExp || a.showGaniDefault || a.showGaniImport || a.showGaniImages || a.showGaniExport || a.showObject || a.shot.open || a.mcpOpen() || a.npcModal != nil || a.cssEditor != nil || a.tsDlg != nil || a.tileDlg != tileDlgNone
+	return a.showAbout || a.showSettings || a.showOpen || a.showSaveAs || a.showNewFile || a.showDefaults || a.showGmap || a.showPlayer || a.showConfirm || a.showParticleExp || a.showGaniImport || a.showGaniImages || a.showGaniExport || a.showObject || a.shot.open || a.mcpOpen() || a.npcModal != nil || a.cssEditor != nil || a.tsDlg != nil || a.tileDlg != tileDlgNone
 }
 
 func (a *App) keybindAction(ke key.Event) string {
@@ -571,8 +571,8 @@ func (a *App) handleKey(ke key.Event) {
 	case key.NameEscape:
 		if a.playMode {
 			a.playMode = false
-		} else if a.showAbout || a.showSettings || a.showOpen || a.showSaveAs || a.showNewFile || a.showDefaults || a.showGmap || a.showPlayer || a.showConfirm || a.showParticleExp || a.showGaniDefault || a.showGaniImport || a.showGaniImages || a.showGaniExport || a.npcModal != nil || a.cssEditor != nil || a.tsDlg != nil || a.tileDlg != tileDlgNone || a.menu != "" || a.dropdownID != "" {
-			a.showAbout, a.showSettings, a.showOpen, a.showSaveAs, a.showNewFile, a.showDefaults, a.showGmap, a.showPlayer, a.showConfirm, a.showParticleExp, a.showGaniDefault, a.showGaniImport, a.showGaniImages, a.showGaniExport = false, false, false, false, false, false, false, false, false, false, false, false, false, false
+		} else if a.showAbout || a.showSettings || a.showOpen || a.showSaveAs || a.showNewFile || a.showDefaults || a.showGmap || a.showPlayer || a.showConfirm || a.showParticleExp || a.showGaniImport || a.showGaniImages || a.showGaniExport || a.npcModal != nil || a.cssEditor != nil || a.tsDlg != nil || a.tileDlg != tileDlgNone || a.menu != "" || a.dropdownID != "" {
+			a.showAbout, a.showSettings, a.showOpen, a.showSaveAs, a.showNewFile, a.showDefaults, a.showGmap, a.showPlayer, a.showConfirm, a.showParticleExp, a.showGaniImport, a.showGaniImages, a.showGaniExport = false, false, false, false, false, false, false, false, false, false, false, false, false
 			a.npcModal, a.tsDlg = nil, nil
 			a.tileDlg = tileDlgNone
 			a.menu = ""

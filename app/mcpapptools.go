@@ -251,7 +251,7 @@ func (a *App) registerShellTools(r *mcp.Registry) {
 		for _, d := range []struct {
 			open bool
 			id   string
-		}{{a.showAbout, "about"}, {a.showSettings, "settings"}, {a.showOpen, "open"}, {a.showSaveAs, "saveAs"}, {a.showNewFile, "newFile"}, {a.showDefaults, "openDefault"}, {a.showGmap, "gmapGenerator"}, {a.showPlayer, "player"}, {a.showConfirm, "confirm"}, {a.showParticleExp, "particleExport"}, {a.showGaniDefault, "ganiDefault"}, {a.showGaniImport, "ganiImport"}, {a.showGaniImages, "ganiImages"}, {a.showGaniExport, "ganiExport"}, {a.showObject, "levelObject"}, {a.shot.open, "screenshotOptions"}, {a.mcpOpen(), "mcpServer"}, {a.npcModal != nil, "npcEditor"}, {a.cssEditor != nil, "customCSS"}, {a.tsDlg != nil, "tilesets"}, {a.tileDlg != tileDlgNone, "tileObject"}, {a.ref.open, "gscriptReference"}} {
+		}{{a.showAbout, "about"}, {a.showSettings, "settings"}, {a.showOpen, "open"}, {a.showSaveAs, "saveAs"}, {a.showNewFile, "newFile"}, {a.showDefaults, "openDefault"}, {a.showGmap, "gmapGenerator"}, {a.showPlayer, "player"}, {a.showConfirm, "confirm"}, {a.showParticleExp, "particleExport"}, {a.showGaniImport, "ganiImport"}, {a.showGaniImages, "ganiImages"}, {a.showGaniExport, "ganiExport"}, {a.showObject, "levelObject"}, {a.shot.open, "screenshotOptions"}, {a.mcpOpen(), "mcpServer"}, {a.npcModal != nil, "npcEditor"}, {a.cssEditor != nil, "customCSS"}, {a.tsDlg != nil, "tilesets"}, {a.tileDlg != tileDlgNone, "tileObject"}, {a.ref.open, "gscriptReference"}} {
 			if d.open {
 				text := ""
 				if d.id == "confirm" {

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ type ganiView struct {
 	panelsHidden      bool
 	historyLog        bool
 	movieDefaultsOpen bool
+	defaultsOpen      bool
 	movieEdit         string
 	movieSfx          map[string]bool
 	movieTime         float64
@@ -1696,7 +1698,11 @@ func (a *App) drawGaniSettings(c *ui.Context, r image.Rectangle, an *gani.Animat
 		a.drawGaniDirection(c, image.Rect(r.Min.X, r.Min.Y-so, r.Max.X, r.Min.Y-so+dirH), gv)
 		gx0 := r.Min.X + 9
 		gx1 := r.Max.X - 18
-		gr := image.Rect(gx0, r.Min.Y+55-so, gx1, r.Min.Y+55-so+373)
+		tableH := 0
+		if gv.defaultsOpen {
+			tableH = ganiDefaultsHead + len(ganiDefaultKeys)*movieRowHeight + 8
+		}
+		gr := image.Rect(gx0, r.Min.Y+55-so, gx1, r.Min.Y+55-so+373+tableH)
 		ui.MarkRect("ganiAniGroup", gr)
 		ui.Fill(c.Ops(), gr, c.Th.Panel)
 		ui.Stroke(c.Ops(), gr, 1, c.Th.Border)
@@ -1761,19 +1767,26 @@ func (a *App) drawGaniSettings(c *ui.Context, r image.Rectangle, an *gani.Animat
 			a.markGaniDirty(a.docs[a.active])
 		}
 		yy = nar.Max.Y + 8
-		defR := image.Rect(gr.Min.X+9, yy, gr.Max.X-9, yy+33)
-		a.menuTrig = append(a.menuTrig, defR)
-		if c.Button(a.bs("gDefaults"), defR, "Defaults \u25b6", ui.ButtonOptions{Kind: ui.ButtonToolbar}) {
-			a.menu = "ganiDefaults"
-			a.menuRect = image.Rect(gr.Min.X, gr.Max.Y, gr.Max.X+240, gr.Max.Y+(len(an.DefaultOrder)+2)*24+16)
+		defR, arrow := image.Rect(gr.Min.X+9, yy, gr.Max.X-9, yy+33), "\u25b6"
+		if gv.defaultsOpen {
+			arrow = "\u25bc"
+		}
+		ui.MarkRect("ganiDefaultsButton", defR)
+		if c.Button(a.bs("gDefaults"), defR, "Defaults "+arrow, ui.ButtonOptions{Kind: ui.ButtonToolbar}) {
+			gv.defaultsOpen = !gv.defaultsOpen
+			c.Gtx.Execute(op.InvalidateCmd{})
 		}
 		yy = defR.Max.Y + 8
+		if tableH > 0 {
+			a.drawGaniDefaults(c, r, image.Rect(defR.Min.X, yy, defR.Max.X, yy+tableH-8), an, gv)
+			yy += tableH
+		}
 		ui.MarkRect("ganiScriptButton", image.Rect(gr.Min.X+9, yy, gr.Max.X-9, yy+30))
 		if c.Button(a.bs("gScript"), image.Rect(gr.Min.X+9, yy, gr.Max.X-9, yy+30), "Edit Script", ui.ButtonOptions{Kind: ui.ButtonToolbar}) {
 			a.openGaniScript(a.docs[a.active], an)
 		}
 		// History section, clipped by the panel exactly like the reference.
-		hist := image.Rect(gx0, r.Min.Y+444-so, gx1, r.Min.Y+444-so+110)
+		hist := image.Rect(gx0, gr.Max.Y+16, gx1, gr.Max.Y+126)
 		ui.MarkRect("ganiHistoryGroup", hist)
 		ui.Fill(c.Ops(), hist, c.Th.Panel)
 		ui.Stroke(c.Ops(), hist, 1, c.Th.Border)
@@ -1827,6 +1840,87 @@ func (a *App) drawGaniSettings(c *ui.Context, r image.Rectangle, an *gani.Animat
 		}
 	})
 	a.scrollBar(c, "ganiSettingsBar", r, &gv.settingsScroll.Offset, gv.settingsH)
+}
+
+const ganiDefaultsHead = 31
+
+var ganiDefaultKeys = func() []string {
+	keys := []string{"HEAD", "BODY", "SWORD", "SHIELD", "HORSE", "PICS", "SPRITES"}
+	for _, prefix := range []string{"ATTR", "PARAM"} {
+		for i := range 30 {
+			keys = append(keys, prefix+strconv.Itoa(i+1))
+		}
+	}
+	return keys
+}()
+
+// drawGaniDefaults paints the Head/Value table of default images under the Defaults button.
+func (a *App) drawGaniDefaults(c *ui.Context, view, r image.Rectangle, an *gani.Animation, gv *ganiView) {
+	ui.MarkRect("ganiDefaultsTable", r)
+	split := r.Min.X + 96
+	cell := func(box image.Rectangle, text string) {
+		ui.Stroke(c.Ops(), box, 1, c.Th.Border)
+		c.TextMid(image.Rect(box.Min.X+9, box.Min.Y, box.Max.X-4, box.Max.Y), text, 12, c.Th.Text, ui.AlignStart)
+	}
+	head := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+ganiDefaultsHead)
+	ui.Fill(c.Ops(), head, c.Th.DialogTitle)
+	cell(image.Rect(head.Min.X, head.Min.Y, split+1, head.Max.Y), "Head")
+	cell(image.Rect(split, head.Min.Y, head.Max.X, head.Max.Y), "Value")
+	for i, key := range ganiDefaultKeys {
+		y := head.Max.Y + i*movieRowHeight
+		if y+movieRowHeight < view.Min.Y || y > view.Max.Y {
+			continue
+		}
+		cell(image.Rect(head.Min.X, y-1, split+1, y+movieRowHeight), key)
+		value := image.Rect(split, y-1, head.Max.X, y+movieRowHeight)
+		ui.Stroke(c.Ops(), value, 1, c.Th.Border)
+		box := value.Inset(8)
+		ui.MarkRect("ganiDefault:"+key, box)
+		ui.Fill(c.Ops(), box, c.Th.PanelDark)
+		st := ganiInput(gv, "default:"+key, an.Defaults[key])
+		syncInput(c, st, an.Defaults[key])
+		if v, _ := c.Input(st, box, an.Defaults[key], ""); v != an.Defaults[key] {
+			setGaniDefault(an, key, v)
+			if key == "SPRITES" {
+				ensureShadowSprite(an)
+			}
+			a.markGaniDirty(a.docs[a.active])
+		}
+	}
+}
+
+func setGaniDefault(an *gani.Animation, key, value string) {
+	_, known := an.Defaults[key]
+	if value == "" {
+		delete(an.Defaults, key)
+		an.DefaultOrder = slices.DeleteFunc(an.DefaultOrder, func(s string) bool { return s == key })
+		return
+	}
+	if an.Defaults == nil {
+		an.Defaults = map[string]string{}
+	}
+	if an.Defaults[key] = value; !known {
+		an.DefaultOrder = append(an.DefaultOrder, key)
+	}
+}
+
+// ensureShadowSprite adds the shadow sprite once the SPRITES default names an image that exists.
+func ensureShadowSprite(an *gani.Animation) {
+	name, next := strings.ToLower(an.Defaults["SPRITES"]), 0
+	for index, sp := range an.Sprites {
+		if sp.Comment == "shadow" && sp.Type == "SPRITES" {
+			return
+		}
+		next = max(next, index+1)
+	}
+	if name == "" || !slices.ContainsFunc([]string{"", "images/", "ganis/"}, func(dir string) bool { _, err := assets.Read(dir + name); return err == nil }) {
+		return
+	}
+	if an.Sprites == nil {
+		an.Sprites = map[int]*gani.Sprite{}
+	}
+	an.Sprites[next] = &gani.Sprite{Index: next, Type: "SPRITES", Width: 24, Height: 12, Comment: "shadow", XScale: 1, YScale: 1, Zoom: 1}
+	an.Order = append(an.Order, next)
 }
 
 func clamp(v, lo, hi int) int {

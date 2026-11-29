@@ -1215,48 +1215,6 @@ func (a *App) drawConfirm(c *ui.Context, window image.Rectangle) {
 	}
 }
 
-func (a *App) drawGaniDefaultDialog(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
-	w := c.Gtx.Metric.Dp(unit.Dp(420))
-	h := c.Gtx.Metric.Dp(unit.Dp(190))
-	r := image.Rect(window.Min.X+(window.Dx()-w)/2, window.Min.Y+(window.Dy()-h)/2, window.Min.X+(window.Dx()-w)/2+w, window.Min.Y+(window.Dy()-h)/2+h)
-	ui.Fill(c.Ops(), r, c.Th.DialogBg)
-	ui.Stroke(c.Ops(), r, 2, c.Th.Border)
-	title := image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+34)
-	ui.Fill(c.Ops(), title, c.Th.DialogTitle)
-	c.Text(image.Rect(title.Min.X+12, title.Min.Y, title.Max.X-12, title.Max.Y), "Animation Defaults", c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
-	y := title.Max.Y + 16
-	c.Text(image.Rect(r.Min.X+16, y, r.Min.X+100, y+20), "Key:", c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
-	keyR := image.Rect(r.Min.X+104, y, r.Max.X-16, y+24)
-	ui.Sunken(c.Ops(), keyR, c.Th.InputBg, c.Th.BorderLight, c.Th.Border)
-	var key string
-	if a.gdNew {
-		key, _ = c.Input(&a.gdKey, image.Rect(keyR.Min.X+4, keyR.Min.Y, keyR.Max.X-4, keyR.Max.Y), "SPRITES", "")
-	} else {
-		key = a.gdKey.Editor.Text()
-		c.Text(image.Rect(keyR.Min.X+6, keyR.Min.Y, keyR.Max.X-6, keyR.Max.Y), key, c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
-	}
-	y += 32
-	c.Text(image.Rect(r.Min.X+16, y, r.Min.X+100, y+20), "Value:", c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
-	val, _ := c.Input(&a.gdValue, image.Rect(r.Min.X+104, y, r.Max.X-16, y+24), "sprites.png", "")
-	bw := c.Gtx.Metric.Dp(unit.Dp(88))
-	if c.Button(a.bs("gdCancel"), image.Rect(r.Max.X-16-bw, r.Max.Y-40, r.Max.X-16, r.Max.Y-12), "Cancel", ui.ButtonOptions{Kind: ui.ButtonDialog}) {
-		a.showGaniDefault = false
-	}
-	if c.Button(a.bs("gdSave"), image.Rect(r.Max.X-32-2*bw, r.Max.Y-40, r.Max.X-32-bw, r.Max.Y-12), "Save", ui.ButtonOptions{Kind: ui.ButtonDialog}) {
-		an, _, doc := a.activeGani()
-		key = strings.ToUpper(strings.TrimSpace(key))
-		if an != nil && key != "" {
-			if _, exists := an.Defaults[key]; !exists {
-				an.DefaultOrder = append(an.DefaultOrder, key)
-			}
-			an.Defaults[key] = strings.TrimSpace(val)
-			a.markGaniDirty(doc)
-		}
-		a.showGaniDefault = false
-	}
-}
-
 func (a *App) drawGaniImport(c *ui.Context, window image.Rectangle) {
 	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(480))
@@ -1455,7 +1413,6 @@ func (a *App) closeModals() {
 	a.showPlayer = false
 	a.showConfirm = false
 	a.showParticleExp = false
-	a.showGaniDefault = false
 	a.showGaniImport = false
 	a.showGaniImages = false
 	a.showGaniExport = false
@@ -1536,14 +1493,6 @@ func (a *App) drawMenu(c *ui.Context, window image.Rectangle) {
 			{Label: "MP4 video", Enabled: true},
 			{Label: "WebM video", Enabled: true},
 		}
-	case "ganiDefaults":
-		if an, _, _ := a.activeGani(); an != nil {
-			for _, key := range an.DefaultOrder {
-				items = append(items, ui.MenuItem{Label: key + ": " + an.Defaults[key], Enabled: true})
-			}
-			items = append(items, ui.MenuItem{Separator: true})
-			items = append(items, ui.MenuItem{Label: "Add Default...", Enabled: true})
-		}
 	}
 	kind := ui.MenuTool
 	if a.menu == "theme" {
@@ -1567,26 +1516,6 @@ func (a *App) drawMenu(c *ui.Context, window image.Rectangle) {
 	case "functions":
 		a.menu = ""
 		a.runFunction(idx)
-	case "ganiDefaults":
-		an, _, _ := a.activeGani()
-		if an != nil {
-			if idx < len(an.DefaultOrder) {
-				a.gdNew = false
-				a.gdKey = ui.InputState{}
-				a.gdValue = ui.InputState{}
-				a.gdKey.SetText(an.DefaultOrder[idx])
-				a.gdValue.SetText(an.Defaults[an.DefaultOrder[idx]])
-				a.showGaniDefault = true
-			} else {
-				a.gdNew = true
-				a.gdKey = ui.InputState{}
-				a.gdValue = ui.InputState{}
-				a.gdKey.SetText("")
-				a.gdValue.SetText("sprites.png")
-				a.showGaniDefault = true
-			}
-		}
-		a.menu = ""
 	case "exportAnim":
 		an, gv, d := a.activeGani()
 		if an != nil && d != nil {
