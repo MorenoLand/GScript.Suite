@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"slices"
@@ -115,15 +116,21 @@ func (a *App) drawUpdateDialog(c *ui.Context, window image.Rectangle) {
 	}
 }
 
+// mcpNewer orders major and minor as integers and the patch as decimal digits, so 1.0.2 is newer than 1.0.11.
 func mcpNewer(latest, current string) bool {
-	parse := func(v string) (out [3]int) {
-		for i, part := range strings.SplitN(strings.TrimPrefix(v, "v"), ".", 3) {
-			out[i], _ = strconv.Atoi(strings.SplitN(part, "-", 2)[0])
+	parse := func(v string) (out [2]int, patch string) {
+		parts := strings.SplitN(strings.SplitN(strings.TrimPrefix(v, "v"), "-", 2)[0], ".", 3)
+		for i, part := range parts[:min(2, len(parts))] {
+			out[i], _ = strconv.Atoi(part)
 		}
-		return out
+		if len(parts) == 3 {
+			patch = parts[2]
+		}
+		return out, patch
 	}
-	l, c := parse(latest), parse(current)
-	return slices.Compare(l[:], c[:]) > 0
+	l, lp := parse(latest)
+	c, cp := parse(current)
+	return cmp.Or(slices.Compare(l[:], c[:]), strings.Compare(lp, cp)) > 0
 }
 
 func appVersion() string {

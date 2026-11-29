@@ -48,7 +48,20 @@ func newUpdater(host updater.Host, manifestURL, version string, key []byte) (*up
 		return nil, err
 	}
 	u := updater.New(host)
-	return u, u.Init(updater.Config{CurrentVersion: version, PublicKey: key, Providers: []updater.Provider{provider}})
+	return u, u.Init(updater.Config{CurrentVersion: version, PublicKey: key, Providers: []updater.Provider{releaseProvider{provider}}})
+}
+
+type releaseProvider struct{ updater.Provider }
+
+// Check applies the app's version order in place of the provider's semantic version order.
+func (p releaseProvider) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
+	current := req.CurrentVersion
+	req.CurrentVersion = "0.0.0"
+	release, err := p.Provider.Check(ctx, req)
+	if release != nil && !mcpNewer(release.Version, current) {
+		return nil, err
+	}
+	return release, err
 }
 
 func (a *App) releaseUpdater() (*updater.Updater, error) {
