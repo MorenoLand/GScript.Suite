@@ -73,8 +73,8 @@ func TestWrapFastChangelogTiming(t *testing.T) {
 		}
 	}
 	t.Logf("wrapped %d entries in %v (%d lines)", len(entries), time.Since(start), lines)
-	if lines != 625 {
-		t.Fatalf("changelog wraps to %d lines, want 625", lines)
+	if lines != 628 {
+		t.Fatalf("changelog wraps to %d lines, want 628", lines)
 	}
 	if data, err := json.Marshal(counts); err == nil {
 		_ = os.WriteFile(filepath.Join("..", "build", "new-linecounts.json"), data, 0o644)
