@@ -1,12 +1,13 @@
 [
   {
-    "version": "1.0.11",
+    "version": "1.0.2",
     "date": "2026-11-29",
     "tag": "GSuite",
     "changes": [
       "Closing the window now ends the process instead of leaving it running in the background",
       "The gani editor Defaults button opens the Head and Value table for editing default images",
-      "Lower memory use after startup"
+      "Lower memory use after startup",
+      "The updater reads the last version number as decimal digits when comparing releases"
     ]
   },
   {
