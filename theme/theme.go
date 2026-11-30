@@ -51,7 +51,6 @@ type Palette struct {
 
 	DialogBg    color.NRGBA
 	DialogTitle color.NRGBA
-	Overlay     color.NRGBA
 
 	Error   color.NRGBA
 	Success color.NRGBA
@@ -169,13 +168,9 @@ var Default = Palette{
 
 	DialogBg:    rgb(0x2b2b2b),
 	DialogTitle: rgb(0x1e1e1e),
-	// Gio blends in linear RGB while the reference browser blends in sRGB.
-	// This alpha reproduces the reference 70% black overlay on screen.
-	Overlay: rgba(0x000000, 0xb3),
-
-	Error:   rgb(0xff6b6b),
-	Success: rgb(0x44ff88),
-	Warning: rgb(0xffcc44),
+	Error:       rgb(0xff6b6b),
+	Success:     rgb(0x44ff88),
+	Warning:     rgb(0xffcc44),
 
 	TooltipBg:     rgb(0x1a1a1a),
 	TooltipText:   rgb(0xe0e0e0),
@@ -235,7 +230,6 @@ var Neon = Palette{
 	ScrollThumb:   rgb(0x9900ff),
 	DialogBg:      rgb(0x0d0020),
 	DialogTitle:   rgb(0x110022),
-	Overlay:       rgba(0x0a001e, 0xd9),
 	Error:         rgb(0xff4466),
 	Success:       rgb(0x44ff88),
 	Warning:       rgb(0xffcc44),

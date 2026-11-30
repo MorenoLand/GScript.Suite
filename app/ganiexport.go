@@ -39,7 +39,6 @@ func (a *App) openGaniExport() {
 }
 
 func (a *App) drawGaniExport(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(340))
 	rowH := c.Gtx.Metric.Dp(unit.Dp(30))
 	h := c.Gtx.Metric.Dp(unit.Dp(384))

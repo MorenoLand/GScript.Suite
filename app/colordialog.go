@@ -59,7 +59,6 @@ func hsvToRGB(h, s, v float64) color.NRGBA {
 
 func (a *App) drawColorDialog(c *ui.Context, window image.Rectangle) {
 	d := a.colorDlg
-	a.modalBackdrop(c, window)
 	r := centered(window, 252, 300)
 	ui.MarkRect("color.dialog", r)
 	ui.Fill(c.Ops(), r, c.Th.Panel)

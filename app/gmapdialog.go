@@ -17,7 +17,6 @@ import (
 )
 
 func (a *App) drawGmapDialog(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	h := 366
 	if g := &a.tool.gmapGen; g.Terrain {
 		h += 106

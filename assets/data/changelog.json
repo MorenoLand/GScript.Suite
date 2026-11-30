@@ -8,8 +8,15 @@
       "Particles can show animations, image parts, custom rotation centers, styled text with shadows and play sounds",
       "Drop emitters also fire when a particle's lifetime ends",
       "Once and impulse modifiers wait a random time between their two times, range modifiers ignore multiply and reach their final value, and stretch is limited",
-      "movementfactor scales particle movement, particles are clipped to 64 tiles around the emitter, and emissions run at most once per frame without replacing live particles",
-      "Script and particle code editors have a scrollbar"
+      "movementfactor scales particle movement, particles are clipped to 64 tiles around the emitter, and emissions run at most once per frame replacing the oldest particles at the cap only when the delay is 0.05 or less",
+      "Script and particle code editors have a scrollbar and scroll with the mouse wheel",
+      "Document, Settings and About tabs are square, with shorter outlined inactive tabs resting on the strip",
+      "Particle emitters start at the preview center, and WebP particle images are decoded",
+      "Particle visual editor inputs reload when the effect, particle or modifier changes instead of overwriting it with the previous values",
+      "Enlarged particle images are filtered bilinearly",
+      "Dialogs no longer dim the application behind them",
+      "Particle visual editor inputs are taller, with stepper buttons fitted to the input",
+      "Zoomed particle previews render much faster, using all processor cores on desktop"
     ]
   },
   {

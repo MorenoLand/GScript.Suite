@@ -85,7 +85,6 @@ func loadSpriteImage(source, custom string, an *gani.Animation) image.Image {
 
 func (a *App) drawGaniSpriteDialog(c *ui.Context, window image.Rectangle, an *gani.Animation, gv *ganiView) {
 	sp := an.Sprites[gv.selected]
-	ui.Fill(c.Ops(), window, color.NRGBA{A: 0xaa})
 	w := c.Gtx.Metric.Dp(unit.Dp(780))
 	h := c.Gtx.Metric.Dp(unit.Dp(875))
 	if h > window.Dy()-20 {

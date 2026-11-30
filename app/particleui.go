@@ -16,6 +16,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/MorenoLand/GScript.Suite2/audio"
@@ -52,6 +53,28 @@ type particleTool struct {
 	view         *image.RGBA
 	viewW        int
 	viewH        int
+	bound        map[string]particleBinding
+}
+
+// stepArrow paints a small solid triangle centred in r.
+func stepArrow(ops *op.Ops, r image.Rectangle, up bool, col color.NRGBA) {
+	cx, cy, rise := float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2, float32(2.5)
+	if !up {
+		rise = -rise
+	}
+	var path clip.Path
+	path.Begin(ops)
+	path.MoveTo(f32.Pt(cx-4, cy+rise))
+	path.LineTo(f32.Pt(cx+4, cy+rise))
+	path.LineTo(f32.Pt(cx, cy-rise))
+	path.Close()
+	paint.FillShape(ops, col, clip.Outline{Path: path.End()}.Op())
+}
+
+// particleBinding identifies what a visual editor input is showing.
+type particleBinding struct {
+	system                         *particle.System
+	selected, mod, particles, mods int
 }
 
 func (a *App) drawParticle(c *ui.Context, r image.Rectangle) {
@@ -258,6 +281,17 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 		p.nodeGraph = !p.nodeGraph
 		p.showCode = false
 	}
+	cfg = &p.system.Config
+	// bind discards an input's text once it belongs to another system, particle or modifier.
+	bind := func(id string) {
+		if now := (particleBinding{p.system, p.selected, p.modSel, len(p.system.Config.Particles), len(p.system.Config.Modifiers)}); p.bound[id] != now {
+			if p.bound == nil {
+				p.bound = map[string]particleBinding{}
+			}
+			delete(a.inputs, id)
+			p.bound[id] = now
+		}
+	}
 	box := func(x0, x1, y0, y1 int, title string) {
 		ui.Fill(c.Ops(), image.Rect(x0, y0, x1, y1), c.Th.Panel)
 		ui.Stroke(c.Ops(), image.Rect(x0, y0, x1, y1), 1, c.Th.Border)
@@ -266,23 +300,30 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 	columnW := (r.Dx() - 33) / 2
 	leftX0, leftX1 := r.Min.X+8, r.Min.X+8+columnW
 	rightX0, rightX1 := leftX1+11, leftX1+11+columnW
-	boxY0 := content.Min.Y + 113
-	box(leftX0, leftX1, boxY0, boxY0+579, "Emitter")
-	box(rightX0, rightX1, boxY0, boxY0+579, "Particle Types")
-	ui.MarkRect("peEmitterBox", image.Rect(leftX0, boxY0, leftX1, boxY0+579))
-	ui.MarkRect("peParticleBox", image.Rect(rightX0, boxY0, rightX1, boxY0+579))
+	boxY0, sectionH := content.Min.Y+113, 640
+	box(leftX0, leftX1, boxY0, boxY0+sectionH, "Emitter")
+	box(rightX0, rightX1, boxY0, boxY0+sectionH, "Particle Types")
+	ui.MarkRect("peEmitterBox", image.Rect(leftX0, boxY0, leftX1, boxY0+sectionH))
+	ui.MarkRect("peParticleBox", image.Rect(rightX0, boxY0, rightX1, boxY0+sectionH))
 	f2s := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	number := func(id string, box image.Rectangle, value string) {
 		v, err := strconv.ParseFloat(value, 64)
 		wheel, wheelReg := a.area(id+"Wheel").Update(c.Gtx, box, pointer.CursorDefault)
 		wheelReg()
-		txt, _ := c.Input(a.input(id), image.Rect(box.Min.X+3, box.Min.Y, box.Max.X-30, box.Max.Y), value, "")
-		up, reg := a.area(id+"Up").Update(c.Gtx, image.Rect(box.Max.X-28, box.Min.Y, box.Max.X-15, box.Min.Y+box.Dy()/2), pointer.CursorPointer)
-		reg()
-		down, reg2 := a.area(id+"Down").Update(c.Gtx, image.Rect(box.Max.X-28, box.Min.Y+box.Dy()/2, box.Max.X-15, box.Max.Y), pointer.CursorPointer)
-		reg2()
-		c.TextMid(image.Rect(box.Max.X-30, box.Min.Y, box.Max.X-13, box.Min.Y+box.Dy()/2), "\u25b2", 8, c.Th.Text, ui.AlignCenter)
-		c.TextMid(image.Rect(box.Max.X-30, box.Min.Y+box.Dy()/2, box.Max.X-13, box.Max.Y), "\u25bc", 8, c.Th.Text, ui.AlignCenter)
+		side, mid := image.Rect(box.Max.X-20, box.Min.Y, box.Max.X, box.Max.Y), box.Min.Y+box.Dy()/2
+		txt, _ := c.Input(a.input(id), image.Rect(box.Min.X, box.Min.Y, side.Min.X, box.Max.Y), value, "")
+		arrow := func(key string, r image.Rectangle, up bool) ui.ClickInfo {
+			info, reg := a.area(id+key).Update(c.Gtx, r, pointer.CursorPointer)
+			reg()
+			fill := c.Th.PanelHeader
+			if info.Hover {
+				fill = c.Th.PanelRaised
+			}
+			ui.Bevel(c.Ops(), r, fill, c.Th.BorderLight, info.Pressed)
+			stepArrow(c.Ops(), r, up, c.Th.Text)
+			return info
+		}
+		up, down := arrow("Up", image.Rect(side.Min.X, side.Min.Y, side.Max.X, mid), true), arrow("Down", image.Rect(side.Min.X, mid, side.Max.X, side.Max.Y), false)
 		step := 0.0
 		switch {
 		case up.Clicked:
@@ -306,30 +347,29 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 		}
 	}
 	field := func(x0, x1, y int, label, id, value string, numeric bool) {
-		c.TextMid(image.Rect(x0+8, y, x0+120, y+20), label, 12, c.Th.Text, ui.AlignStart)
-		box := image.Rect(x0+124, y, x1-10, y+20)
+		c.TextMid(image.Rect(x0+8, y, x0+120, y+24), label, 12, c.Th.Text, ui.AlignStart)
+		box := image.Rect(x0+124, y, x1-10, y+24)
 		ui.MarkRect(id, box)
-		ui.Fill(c.Ops(), box, c.Th.InputBg)
-		ui.Stroke(c.Ops(), box, 1, c.Th.Border)
+		bind(id)
 		if numeric {
 			number(id, box, value)
-		} else if txt, _ := c.Input(a.input(id), image.Rect(box.Min.X+3, box.Min.Y, box.Max.X-3, box.Max.Y), value, ""); txt != value {
+		} else if txt, _ := c.Input(a.input(id), box, value, ""); txt != value {
 			p.setField(id, txt)
 		}
 	}
 	y := boxY0 + 32
 	for _, f := range []struct{ label, id, value string }{{"delay min", "peDelayMin", f2s(cfg.DelayMin)}, {"delay max", "peDelayMax", f2s(cfg.DelayMax)}, {"particles/tick", "peNrof", strconv.Itoa(cfg.NrofParticles)}, {"max particles", "peMax", strconv.Itoa(cfg.MaxParticles)}, {"layer", "peLayer", strconv.Itoa(cfg.Layer)}} {
 		field(leftX0, leftX1, y, f.label, f.id, f.value, true)
-		y += 22
+		y += 26
 	}
 	field(leftX0, leftX1, y, "emission offset", "peOffset", "{"+f2s(cfg.Offset[0])+", "+f2s(cfg.Offset[1])+", "+f2s(cfg.Offset[2])+"}", false)
-	y += 26
+	y += 30
 	cfg.EmitAutomatically = c.Checkbox(a.bs("peAuto"), image.Rect(leftX0+8, y, leftX0+240, y+18), "auto emit", cfg.EmitAutomatically)
 	y += 22
 	cfg.FirstInFront = c.Checkbox(a.bs("peFirst"), image.Rect(leftX0+8, y, leftX0+240, y+18), "First in Front", cfg.FirstInFront)
 
 	// Modifiers live below both columns in the reference two-column layout.
-	modTop := boxY0 + 579 + 8
+	modTop := boxY0 + sectionH + 8
 	sectionX0, sectionX1 := leftX0, rightX1
 	ui.MarkRect("peModifiers", image.Rect(sectionX0, modTop, sectionX1, modTop+307))
 	c.Text(image.Rect(sectionX0+12, modTop+9, sectionX1-9, modTop+29), "Modifiers", 13, c.Th.Text, ui.AlignStart)
@@ -412,6 +452,7 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 			box := image.Rect(detailX+96, detailY+dy, detailX+180, detailY+dy+24)
 			ui.Fill(c.Ops(), box, c.Th.InputBg)
 			ui.Stroke(c.Ops(), box, 1, c.Th.Border)
+			bind(id)
 			if numeric {
 				number(id, box, f2s(val))
 			} else if v, _ := c.Input(a.input(id), box, f2s(val), ""); v != f2s(val) {
@@ -455,7 +496,7 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 			p.selected = 0
 		}
 		t := &cfg.Particles[p.selected]
-		c.TextMid(image.Rect(rightX0+8, pTypeY, rightX0+120, pTypeY+20), "image", 12, c.Th.Text, ui.AlignStart)
+		c.TextMid(image.Rect(rightX0+8, pTypeY, rightX0+120, pTypeY+24), "image", 12, c.Th.Text, ui.AlignStart)
 		listed := slices.Index(particleImageNames, t.Image)
 		shown, custom := t.Image, t.Image
 		if listed >= 0 {
@@ -463,20 +504,20 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 		} else {
 			shown = particleImageNames[0]
 		}
-		a.dropdownButton(c, "peImage", image.Rect(rightX0+124, pTypeY, rightX1-10, pTypeY+20), shown, particleImageNames, max(0, listed), func(i int) { t.Image = particleImageNames[i] })
-		pTypeY += 22
+		a.dropdownButton(c, "peImage", image.Rect(rightX0+124, pTypeY, rightX1-10, pTypeY+24), shown, particleImageNames, max(0, listed), func(i int) { t.Image = particleImageNames[i] })
+		pTypeY += 26
 		field(rightX0, rightX1, pTypeY, "custom image", "peCustom", custom, false)
-		pTypeY += 22
+		pTypeY += 26
 		for _, f := range []struct {
 			label, id, value string
 			numeric          bool
 		}{{"lifetime", "peLifetime", f2s(t.Lifetime), true}, {"speed", "peSpeed", f2s(t.Speed), true}, {"angle", "peAngle", f2s(t.Angle), false}, {"zangle", "peZAngle", f2s(t.ZAngle), true}, {"zoom", "peZoom", f2s(t.Zoom), true}, {"alpha", "peAlpha", f2s(t.Alpha), true}, {"mode", "peMode", f2s(t.Mode), true}, {"red", "peRed", f2s(t.Red), true}, {"green", "peGreen", f2s(t.Green), true}, {"blue", "peBlue", f2s(t.Blue), true}, {"stretch x", "peStretchX", f2s(t.StretchX), true}, {"stretch y", "peStretchY", f2s(t.StretchY), true}, {"rotation", "peRotation", f2s(t.Rotation), false}, {"spin", "peSpin", f2s(t.Spin), false}, {"layer", "pePLayer", strconv.Itoa(t.Layer), true}} {
 			field(rightX0, rightX1, pTypeY, f.label, f.id, f.value, f.numeric)
-			pTypeY += 22
+			pTypeY += 26
 		}
-		pTypeY -= 22
+		pTypeY -= 26
 	}
-	if h := max(modTop+307, pTypeY+22) + 8 - content.Min.Y; h != p.visualH {
+	if h := max(modTop+307, pTypeY+26) + 8 - content.Min.Y; h != p.visualH {
 		p.visualH = h
 		c.Gtx.Execute(op.InvalidateCmd{})
 	}

@@ -62,7 +62,7 @@ type env map[string]float64
 
 func newEnv(loopVar string, loopValue int, time float64) env {
 	modifier := time * (math.Pi / 3.2)
-	e := env{"pi": math.Pi, "thiso.x": 24, "thiso.y": 24, "this.x": 24, "this.y": 24, "thiso.modifier": modifier, "lights": 10, "radius": 5 + math.Cos(modifier), "inc": math.Pi * 2 / 10, "x": 24, "y": 24}
+	e := env{"pi": math.Pi, "thiso.x": 0, "thiso.y": 0, "this.x": 0, "this.y": 0, "player.x": 0, "player.y": 0, "thiso.modifier": modifier, "lights": 10, "radius": 5 + math.Cos(modifier), "inc": math.Pi * 2 / 10, "x": 0, "y": 0}
 	if loopVar != "" {
 		e["temp."+strings.ToLower(loopVar)] = float64(loopValue)
 	}
@@ -401,8 +401,11 @@ func (c *Config) assign(prop, value string) bool {
 	return true
 }
 
-func newModifier(m []string, scope string) Modifier {
+func newModifier(m []string, scope string, in ...env) Modifier {
 	e := newEnv("", 0, 0)
+	if len(in) > 0 {
+		e = in[0]
+	}
 	last := m[7]
 	if strings.Contains(last, "(") && !strings.HasSuffix(last, ")") {
 		last += ")"
@@ -629,7 +632,7 @@ func advancedEmitter(body, loopVar string, loopValue int) *Config {
 		} else if m := onlyEmitterRe.FindStringSubmatch(line); m != nil && c.assign(strings.ToLower(m[1]), strings.TrimSpace(m[2])) {
 		} else if c.statement(line) {
 		} else if m := strictLocalRe.FindStringSubmatch(line); m != nil {
-			c.addModifier(line, newModifier(m, "local"), false)
+			c.addModifier(line, newModifier(m, "local", e), false)
 		}
 	}
 	if t := c.Particles[0]; t.Image == "" && t.Ani == "" && t.Text == "" {
@@ -681,10 +684,11 @@ func parseAdvanced(code string) *Config {
 
 // Parse reads a GS2 particle script into an emitter configuration.
 func Parse(code string) Config {
+	original := code
 	code = blockCommentRe.ReplaceAllString(lineCommentRe.ReplaceAllString(strings.ReplaceAll(code, "\r", ""), ""), "")
 	statics := staticImages(code)
 	if advanced := parseAdvanced(code); advanced != nil {
-		advanced.Statics = statics
+		advanced.Statics, advanced.Script = statics, original
 		return *advanced
 	}
 	config := newConfig()

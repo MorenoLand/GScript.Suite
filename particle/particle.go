@@ -153,6 +153,7 @@ type Config struct {
 	Drop, DropWater     *Config
 	Emitters            []Config
 	Statics             []StaticImage
+	Script              string
 }
 
 // Particle is one live particle.
@@ -213,7 +214,7 @@ func (s *System) scale() float64 {
 }
 
 // New creates a system from a config.
-func New(cfg Config) *System { return NewAt(cfg, 24, 24) }
+func New(cfg Config) *System { return NewAt(cfg, 0, 0) }
 
 // NewAt creates a system whose emitter starts at the given tile position.
 
@@ -224,7 +225,7 @@ func NewAt(cfg Config, x, y float64) *System {
 	if cfg.Y != nil {
 		y = *cfg.Y
 	}
-	cfg.Particles = slices.Clone(cfg.Particles)
+	cfg.Particles, cfg.Modifiers = slices.Clone(cfg.Particles), slices.Clone(cfg.Modifiers)
 	s := &System{Config: cfg, Emit: cfg.EmitAutomatically, X: x, Y: y, ScreenW: 800, ScreenH: 600, Frozen: cfg.Frozen, pending: cfg.AdvanceTime,
 		nextGlobal: map[int]float64{}, nextTemplate: map[int]float64{}, globalDone: map[int]bool{}, templateDone: map[int]bool{}}
 	if s.Config.MaxParticles <= 0 {
@@ -238,7 +239,7 @@ func NewAt(cfg Config, x, y float64) *System {
 		s.Config.ParticleLifetime = 1
 	}
 	for _, child := range cfg.Emitters {
-		s.children = append(s.children, NewAt(child, 24, 24))
+		s.children = append(s.children, NewAt(child, 0, 0))
 	}
 	s.delay = random(cfg.DelayMin, cfg.DelayMax)
 	return s
@@ -522,7 +523,7 @@ func (s *System) clip(p *Particle) bool {
 		box = *c.ClippingBox
 	}
 	if c.ClipToScreen {
-		box[0], box[1], box[3], box[4] = -s.X, -s.Y, s.ScreenW/16-s.X, s.ScreenH/16-s.Y
+		box[0], box[1], box[3], box[4] = -s.ScreenW/32-s.X, -s.ScreenH/32-s.Y, s.ScreenW/32-s.X, s.ScreenH/32-s.Y
 	}
 	x, y := p.X, p.Y
 	if !c.AttachPosition {
@@ -560,6 +561,11 @@ func (s *System) dropAt(p *Particle) {
 
 // emit makes one burst at the emitter, or at a world position.
 func (s *System) emit(at *[3]float64) {
+	if at == nil && s.delay > 0 && s.delay <= 0.05 {
+		if over := len(s.Particles) + min(s.Config.NrofParticles, s.Config.MaxParticles) - s.Config.MaxParticles; over > 0 {
+			s.Particles = s.Particles[min(over, len(s.Particles)):]
+		}
+	}
 	count := min(s.Config.NrofParticles, s.Config.MaxParticles-len(s.Particles))
 	var types []int
 	for i := 0; i < max(1, min(s.Config.ParticleTypes, len(s.Config.Particles))) && i < len(s.Config.Particles); i++ {
@@ -791,7 +797,7 @@ var Presets = []Config{
 		Particles: []Template{{Image: "light4.png", Zoom: 0.3, Red: 1, Green: 0.5, Blue: 0.8, Alpha: 0.3, Mode: 0.2, Lifetime: 0.8, Angle: 1.57, Speed: 2.5, StretchX: 1, StretchY: 1, Layer: 3}},
 		Modifiers: []Modifier{
 			{Scope: "local", Type: "once", Attribute: "angle", Operation: "replace", MinVal: 0.97, MaxVal: 2.17},
-			{Scope: "local", Type: "once", Attribute: "x", Operation: "replace", MinVal: 21, MaxVal: 22},
+			{Scope: "local", Type: "once", Attribute: "x", Operation: "replace", MinVal: -3, MaxVal: -2},
 			{Scope: "local", Type: "once", Attribute: "speed", Operation: "replace", MinVal: 2.5, MaxVal: 10},
 			{Scope: "local", Type: "range", MinTime: 0, MaxTime: 0.5, Attribute: "alpha", Operation: "replace", MinVal: 0.4, MaxVal: 0.15},
 			{Scope: "local", Type: "range", MinTime: 0, MaxTime: 0.5, Attribute: "zoom", Operation: "replace", MinVal: 1, MaxVal: 0.1},
@@ -809,10 +815,14 @@ var Presets = []Config{
 			{Scope: "local", Type: "range", MinTime: 0.8, MaxTime: 1, Attribute: "zoom", Operation: "replace", MinVal: 2, MaxVal: 0},
 		},
 	},
+	scripted("Teleporter", teleporterScript),
 }
 
-// Source returns a GS2-style emitter script for the config.
+// Source returns a GS2-style emitter script for the config; scripts with several emitters keep their own text.
 func Source(c Config) string {
+	if c.Script != "" && len(c.Emitters) > 0 {
+		return c.Script
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "//#CLIENTSIDE\nfunction onCreated() {\n  with (findimg(200)) {\n    layer = %d;\n    x = thiso.x;\n    y = thiso.y;\n    with (emitter) {\n", c.Layer)
 	fmt.Fprintf(&b, "      delaymin = %g;\n      delaymax = %g;\n      nrofparticles = %d;\n      maxparticles = %d;\n      emitautomatically = %t;\n      firstinfront = %t;\n", c.DelayMin, c.DelayMax, c.NrofParticles, c.MaxParticles, c.EmitAutomatically, c.FirstInFront)

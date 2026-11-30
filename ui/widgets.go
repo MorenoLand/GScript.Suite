@@ -456,8 +456,8 @@ type TabBarState struct {
 
 func (c *Context) TabBar(st *TabBarState, r image.Rectangle, tabs []TabItem, active int) int {
 	Fill(c.Gtx.Ops, r, c.Th.Panel)
-	// The reference tab strip has no full-width bottom rule; the active tab
-	// covers the strip edge and the body panels begin directly below it.
+	// Inactive tabs sit on the strip's bottom rule; the active tab covers it.
+	Fill(c.Gtx.Ops, image.Rect(r.Min.X, r.Max.Y-1, r.Max.X, r.Max.Y), c.Th.BorderHover)
 	rects := make([]image.Rectangle, len(tabs))
 	x := r.Min.X + 4
 	for i, tab := range tabs {
@@ -500,18 +500,9 @@ func (c *Context) TabBar(st *TabBarState, r image.Rectangle, tabs []TabItem, act
 			released = info.Released || !info.Pressed
 		}
 		dragged := st.DragActive && st.DragFrom == i
-		if i == active || dragged {
-			Fill(c.Gtx.Ops, tr, c.Th.TabActiveBg)
-			Fill(c.Gtx.Ops, image.Rect(tr.Min.X, tr.Min.Y, tr.Max.X, tr.Min.Y+1), c.Th.BorderLight)
-			Fill(c.Gtx.Ops, image.Rect(tr.Min.X, tr.Min.Y, tr.Min.X+1, tr.Max.Y), c.Th.BorderLight)
-			Fill(c.Gtx.Ops, image.Rect(tr.Max.X-1, tr.Min.Y, tr.Max.X, tr.Max.Y), c.Th.Border)
-			Fill(c.Gtx.Ops, image.Rect(tr.Min.X, tr.Max.Y-2, tr.Max.X, tr.Max.Y), c.Th.TabActiveBg)
-		} else if info.Hover {
-			Fill(c.Gtx.Ops, tr, c.Th.TabHoverBg)
-		}
-		col := c.Th.TabText
-		if i == active || dragged {
-			col = c.Th.TabActiveText
+		col := c.Tab(tr, i == active || dragged, info.Hover)
+		if i != active && !dragged {
+			tr.Min.Y += 3
 		}
 		tx := tr.Min.X + 17
 		if tab.Icon != nil {
@@ -562,6 +553,26 @@ func (c *Context) TabBar(st *TabBarState, r image.Rectangle, tabs []TabItem, act
 		st.DragFrom, st.DragActive = -1, false
 	}
 	return action
+}
+
+// Tab paints an active tab, or a shorter inactive one, and returns its label color.
+func (c *Context) Tab(r image.Rectangle, active, hover bool) color.NRGBA {
+	if active {
+		tabShape(c.Gtx.Ops, r, c.Th.TabActiveBg, c.Th.BorderHover)
+		return c.Th.TabActiveText
+	}
+	body := image.Rect(r.Min.X, r.Min.Y+3, r.Max.X, r.Max.Y-1)
+	tabShape(c.Gtx.Ops, body, theme.Mix(c.Th.Panel, color.NRGBA{A: 0xff}, 0.28), c.Th.BorderLight)
+	if hover {
+		tabShape(c.Gtx.Ops, body.Inset(1), c.Th.TabHoverBg, c.Th.TabHoverBg)
+	}
+	return c.Th.TabText
+}
+
+// tabShape paints a square tab with an edge along its top and sides.
+func tabShape(ops *op.Ops, r image.Rectangle, fill, edge color.NRGBA) {
+	Fill(ops, r, edge)
+	Fill(ops, image.Rect(r.Min.X+1, r.Min.Y+1, r.Max.X-1, r.Max.Y), fill)
 }
 
 // WheelArea is a scroll-only overlay. Because it subscribes to scroll events

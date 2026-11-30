@@ -153,22 +153,11 @@ func (a *App) drawAbout(c *ui.Context, window image.Rectangle) {
 	for i := len(tabs) - 1; i >= 0; i-- {
 		tx -= tabWidths[i]
 	}
+	ui.Fill(c.Ops(), image.Rect(title.Min.X, title.Max.Y-1, title.Max.X, title.Max.Y), c.Th.BorderHover)
 	for i, t := range tabs {
-		tr := image.Rect(tx, title.Min.Y, tx+tabWidths[i], title.Min.Y+38)
+		tr := image.Rect(tx, title.Min.Y+4, tx+tabWidths[i]-2, title.Max.Y)
 		info, reg := a.area("aboutTab:"+t).Update(c.Gtx, tr, pointer.CursorPointer)
-		// The old build's global `button.active` rule keeps About blue with
-		// !important even after Changelog becomes the selected tab.
-		if i == 0 {
-			topRoundedFill(c, tr, 4, color.NRGBA{R: 0x44, G: 0x72, B: 0xc4, A: 0xff})
-		} else if a.aboutTab == i {
-			topRoundedFill(c, tr, 4, color.NRGBA{R: 0x25, G: 0x25, B: 0x25, A: 0xff})
-		}
-		ui.Fill(c.Ops(), image.Rect(tr.Min.X, tr.Min.Y, tr.Min.X+1, tr.Max.Y), color.NRGBA{R: 0x0a, G: 0x0a, B: 0x0a, A: 0xff})
-		col := color.NRGBA{R: 0x88, G: 0x88, B: 0x88, A: 0xff}
-		if a.aboutTab == i {
-			col = color.NRGBA{R: 0x4a, G: 0x9e, B: 0xff, A: 0xff}
-		}
-		c.TextMid(tr, t, 12, col, ui.AlignCenter)
+		c.TextMid(tr, t, 12, c.Tab(tr, a.aboutTab == i, info.Hover), ui.AlignCenter)
 		if info.Clicked {
 			a.aboutTab = i
 		}
@@ -256,13 +245,6 @@ func (a *App) drawAbout(c *ui.Context, window image.Rectangle) {
 	}
 }
 
-// topRoundedFill paints a tab background with the 4px rounded top corners of
-// the old CSS tabs.
-func topRoundedFill(c *ui.Context, r image.Rectangle, radius int, col color.NRGBA) {
-	defer clip.RRect{Rect: r, NW: radius, NE: radius}.Push(c.Ops()).Pop()
-	ui.Fill(c.Ops(), r, col)
-}
-
 // drawAboutPage renders the About tab with the old 12px paragraph metrics and
 // the 11px credits block.
 func (a *App) drawAboutPage(c *ui.Context, content image.Rectangle) {
@@ -337,14 +319,12 @@ func (a *App) drawSettings(c *ui.Context, window image.Rectangle) {
 	for i := len(tabs) - 1; i >= 0; i-- {
 		tx -= c.Gtx.Metric.Dp(unit.Dp(tabW[i]))
 	}
+	ui.Fill(c.Ops(), image.Rect(title.Min.X, title.Max.Y-1, title.Max.X, title.Max.Y), c.Th.BorderHover)
 	for i, t := range tabs {
-		tr := image.Rect(tx, title.Min.Y, tx+c.Gtx.Metric.Dp(unit.Dp(tabW[i])), title.Min.Y+36)
+		tr := image.Rect(tx, title.Min.Y+4, tx+c.Gtx.Metric.Dp(unit.Dp(tabW[i]))-2, title.Max.Y)
 		ui.MarkRect("settings.tab:"+t, tr)
 		info, reg := a.area("settingsTab:"+t).Update(c.Gtx, tr, pointer.CursorPointer)
-		if a.settingsTab == i {
-			topRoundedFill(c, tr, 4, color.NRGBA{R: 0x44, G: 0x72, B: 0xc4, A: 0xff})
-		}
-		c.TextMid(tr, t, 12, c.Th.Text, ui.AlignCenter)
+		c.TextMid(tr, t, 12, c.Tab(tr, a.settingsTab == i, info.Hover), ui.AlignCenter)
 		if info.Clicked {
 			a.settingsTab = i
 			a.settingsKBScroll.Offset = 0
@@ -783,7 +763,6 @@ func (a *App) drawNewFile(c *ui.Context, window image.Rectangle) {
 }
 
 func (a *App) drawOpenDefault(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	dir := "levels"
 	if a.defaultTab == 0 {
 		dir = "ganis"
@@ -902,7 +881,6 @@ func (a *App) drawOpenDefault(c *ui.Context, window image.Rectangle) {
 }
 
 func (a *App) drawOpenDialog(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(460))
 	h := window.Dy() * 8 / 10
 	r := centered(window, w, h)
@@ -1171,7 +1149,6 @@ func (a *App) drawSaveAs(c *ui.Context, window image.Rectangle) {
 }
 
 func (a *App) drawConfirm(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	h := 172
 	if a.confirmClear {
 		h = 190
@@ -1238,7 +1215,6 @@ func (a *App) drawConfirm(c *ui.Context, window image.Rectangle) {
 }
 
 func (a *App) drawGaniImport(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(480))
 	h := min(c.Gtx.Metric.Dp(unit.Dp(520)), window.Dy()-40)
 	r := image.Rect(window.Min.X+(window.Dx()-w)/2, window.Min.Y+(window.Dy()-h)/2, window.Min.X+(window.Dx()-w)/2+w, window.Min.Y+(window.Dy()-h)/2+h)
@@ -1351,7 +1327,6 @@ func (a *App) importGaniSprites(name string) {
 }
 
 func (a *App) drawGaniImages(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(620))
 	h := min(c.Gtx.Metric.Dp(unit.Dp(540)), window.Dy()-40)
 	r := image.Rect(window.Min.X+(window.Dx()-w)/2, window.Min.Y+(window.Dy()-h)/2, window.Min.X+(window.Dx()-w)/2+w, window.Min.Y+(window.Dy()-h)/2+h)
@@ -1442,11 +1417,6 @@ func (a *App) closeModals() {
 	a.closeMCP()
 	a.dropdownID = ""
 	a.menu = ""
-}
-
-func (a *App) modalBackdrop(c *ui.Context, window image.Rectangle) {
-	ui.Fill(c.Ops(), window, c.Th.Overlay)
-
 }
 
 func (a *App) modalBlockOnly(c *ui.Context, window image.Rectangle) {
