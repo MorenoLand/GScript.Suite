@@ -213,6 +213,14 @@ func (a *App) layoutScriptEditor(c *ui.Context, area image.Rectangle, state **sc
 		defer clip.Rect(image.Rectangle{Max: area.Size()}).Push(c.Ops()).Pop()
 		event.Op(c.Ops(), s)
 	}()
+	if _, _, top, bottom := ed.ScrollRatio(); bottom-top > 0 && bottom-top < 1 {
+		content := int(float32(area.Dy()) / (bottom - top))
+		offset := clamp(int(top*float32(content)), 0, content-area.Dy())
+		next := offset
+		if a.scrollBar(c, "codeScroll", area, &next, content); next != offset {
+			ed.Scroll(c.Gtx, 0, float32(next-offset)/float32(content))
+		}
+	}
 	if s.confirmed {
 		s.confirmed, changed = false, true
 		c.Gtx.Execute(op.InvalidateCmd{})
