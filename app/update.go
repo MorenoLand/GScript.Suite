@@ -2,6 +2,8 @@ package app
 
 import (
 	"cmp"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"slices"
@@ -15,11 +17,30 @@ import (
 	"github.com/MorenoLand/GScript.Suite2/ui"
 )
 
-const updateManifestURL = "https://github.com/MorenoLand/GScript.GSuite/releases/latest/download/latest.json"
+const (
+	updateManifestURL = "https://github.com/MorenoLand/GScript.GSuite/releases/latest/download/latest.json"
+	updateNotesURL    = "https://raw.githubusercontent.com/MorenoLand/GScript.Suite/v%s/assets/data/changelog.json"
+)
 
 type updateDialog struct {
 	checking, skip, installing bool
 	version, problem           string
+	notes                      []string
+	scroll                     ui.ScrollState
+}
+
+// releaseNotes returns the changes listed for a version in the changelog tagged with that release, or nothing when it cannot be read.
+func releaseNotes(version string) []string {
+	version = strings.TrimPrefix(version, "v")
+	var entries []changelogEntry
+	if data, err := fetchBytes(fmt.Sprintf(updateNotesURL, version)); err == nil && json.Unmarshal(data, &entries) == nil {
+		for _, e := range entries {
+			if e.Version == version {
+				return e.Changes
+			}
+		}
+	}
+	return nil
 }
 
 // checkUpdate looks for a newer release, showing progress when asked for and only an offer otherwise.
@@ -32,7 +53,16 @@ func (a *App) checkUpdate(asked bool, delay time.Duration) {
 	go func() {
 		time.Sleep(delay)
 		version, err := a.latestVersion()
-		a.queueUI(func() { a.finishUpdateCheck(d, version, err) })
+		var notes []string
+		if err == nil && version != "" && mcpNewer(version, appVersion()) {
+			notes = releaseNotes(version)
+		}
+		a.queueUI(func() {
+			a.finishUpdateCheck(d, version, err)
+			if a.update != nil && a.update.version == version {
+				a.update.notes = notes
+			}
+		})
 		if a.win != nil {
 			a.win.Invalidate()
 		}
@@ -65,8 +95,23 @@ func (a *App) drawUpdateDialog(c *ui.Context, window image.Rectangle) {
 	failed := strings.HasPrefix(d.problem, "Update failed")
 	offer := d.version != "" && !d.installing && !failed
 	width, height := min(dp(360), window.Dx()), dp(92)
+	var rows []string
+	var bullets []bool
+	notesH := 0
+	if offer && len(d.notes) > 0 {
+		width = min(dp(480), window.Dx())
+		for _, change := range d.notes {
+			for i, line := range c.Fonts.WrapFast(c.Gtx, change, 12, c.Metrics.FontName, width-dp(70)) {
+				rows, bullets = append(rows, line), append(bullets, i == 0)
+			}
+		}
+		notesH = max(0, min(len(rows)*dp(19)+dp(12), dp(260), window.Dy()-dp(214)))
+	}
 	if offer {
 		height = dp(150)
+		if notesH > 0 {
+			height += notesH + dp(8)
+		}
 	} else if failed {
 		height = dp(130)
 	}
@@ -101,7 +146,35 @@ func (a *App) drawUpdateDialog(c *ui.Context, window image.Rectangle) {
 		headline, headlineColor = d.problem, color.NRGBA{R: 0xff, G: 0x6b, B: 0x6b, A: 0xff}
 	}
 	c.Text(image.Rect(line.Min.X, line.Min.Y, line.Max.X, line.Min.Y+dp(20)), headline, 13, headlineColor, ui.AlignStart)
-	d.skip = c.Checkbox(a.bs("updateSkip"), image.Rect(line.Min.X, line.Min.Y+dp(30), line.Min.X+dp(180), line.Min.Y+dp(52)), "Skip this version", d.skip)
+	top := line.Min.Y + dp(30)
+	if notesH > 0 {
+		box := image.Rect(line.Min.X, top, line.Max.X, top+notesH)
+		ui.MarkRect("update.notes", box)
+		ui.Fill(c.Ops(), box, c.Th.PanelDark)
+		content := len(rows)*dp(19) + dp(12)
+		info, reg := a.area("updateNotes").Update(c.Gtx, box, pointer.CursorDefault)
+		d.scroll.Offset += info.Scroll.Y
+		reg()
+		d.scroll.Clamp(content - notesH)
+		if content > notesH {
+			d.scroll.Offset = c.Scrollbar(a.bs("updateNotesBar"), image.Rect(box.Max.X-dp(10), box.Min.Y, box.Max.X, box.Max.Y), d.scroll.Offset, content, notesH)
+			d.scroll.Clamp(content - notesH)
+		}
+		ui.WithClip(c.Ops(), box, func() {
+			for i, text := range rows {
+				y := box.Min.Y + dp(6) + i*dp(19) - d.scroll.Offset
+				if y+dp(19) < box.Min.Y || y > box.Max.Y {
+					continue
+				}
+				if bullets[i] {
+					ui.Fill(c.Ops(), image.Rect(box.Min.X+dp(9), y+dp(8), box.Min.X+dp(12), y+dp(11)), c.Th.Text)
+				}
+				c.Text(image.Rect(box.Min.X+dp(20), y+dp(2), box.Min.X+dp(20)+100000, y+dp(22)), text, 12, c.Th.Text, ui.AlignStart)
+			}
+		})
+		top = box.Max.Y + dp(8)
+	}
+	d.skip = c.Checkbox(a.bs("updateSkip"), image.Rect(line.Min.X, top, line.Min.X+dp(180), top+dp(22)), "Skip this version", d.skip)
 	now := image.Rect(body.Max.X-dp(112), body.Max.Y-dp(34), body.Max.X-dp(10), body.Max.Y-dp(8))
 	if a.dialogButton(c, "updateLater", image.Rect(now.Min.X-dp(76), now.Min.Y, now.Min.X-dp(8), now.Max.Y), "Later") {
 		a.skipUpdate = ""
