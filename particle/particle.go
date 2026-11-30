@@ -35,6 +35,27 @@ type Template struct {
 	Offset   [3]float64
 	Move     [3]float64
 	HasMove  [3]bool
+	Ani      string
+	Dir      int
+	// Part is the shown part of the image as x, y, width and height.
+	Part      [4]int
+	Font      string
+	Style     string
+	OwnCenter bool
+	Center    [2]float64
+	// Shadow draws a text shadow, using Shift and Tint once CustomShadow is set.
+	Shadow       bool
+	CustomShadow bool
+	Shift        [2]float64
+	Tint         [4]float64
+}
+
+// Change is one attribute change a modifier makes.
+type Change struct {
+	Attribute string
+	Operation string
+	MinVal    float64
+	MaxVal    float64
 }
 
 // Modifier changes a particle attribute over time.
@@ -47,7 +68,37 @@ type Modifier struct {
 	Operation string
 	MinVal    float64
 	MaxVal    float64
+	Extra     []Change
 }
+
+func (m Modifier) changes() []Change {
+	return append([]Change{{m.Attribute, m.Operation, m.MinVal, m.MaxVal}}, m.Extra...)
+}
+
+// ramp is what a range modifier does at a time: its first change that does not multiply, moved along the range.
+func (m Modifier) ramp(age, dt float64) (Change, float64, bool) {
+	if age < m.MinTime || age > m.MaxTime+0.1 {
+		return Change{}, 0, false
+	}
+	for _, c := range m.changes() {
+		if c.Operation == "multiply" {
+			continue
+		}
+		k := 1.0
+		if m.MaxTime > m.MinTime {
+			k = max(0, min(1, (age-m.MinTime)/(m.MaxTime-m.MinTime)))
+		}
+		v := c.MinVal + (c.MaxVal-c.MinVal)*k
+		if c.Operation == "add" {
+			return c, v * dt, age <= m.MaxTime
+		}
+		return c, v, true
+	}
+	return Change{}, 0, false
+}
+
+// Burst is one scripted emission, at the emitter when At is nil.
+type Burst struct{ At *[3]float64 }
 
 // StaticImage is a picture a script shows with showimg.
 type StaticImage struct {
@@ -82,7 +133,11 @@ type Config struct {
 	Particles           []Template
 	Modifiers           []Modifier
 	TemplateModifiers   []Modifier
-	MovementFactor      float64
+	MoveScale           *float64
+	AttachPosition      bool
+	Emits               []Burst
+	vars                map[string]modRef
+	recent              *modRef
 	CheckBelowTerrain   bool
 	ForceAboveTerrain   bool
 	EmitAtTerrainHeight bool
@@ -98,6 +153,7 @@ type Config struct {
 	Drop, DropWater     *Config
 	Emitters            []Config
 	Statics             []StaticImage
+	Script              string
 }
 
 // Particle is one live particle.
@@ -111,28 +167,54 @@ type Particle struct {
 	CurAlpha                  float64
 	CurRed, CurGreen, CurBlue float64
 	CurRotation               float64
-	modsDone                  map[int]bool
-	intervals, steps          map[int]int
+	due                       map[int]float64
 }
 
 // System is a running emitter positioned in tiles.
 type System struct {
-	Config                            Config
-	Particles                         []Particle
-	X, Y                              float64
-	ScreenW, ScreenH                  float64
-	Frozen                            bool
-	Emit                              bool
-	clock, lastEmit, delay, remainder float64
-	templateClock, pending            float64
-	started                           bool
-	nextGlobal, nextTemplate          map[int]float64
-	globalDone, templateDone          map[int]bool
-	children, drops                   []*System
+	Config                   Config
+	Particles                []Particle
+	X, Y                     float64
+	ScreenW, ScreenH         float64
+	Frozen                   bool
+	Emit                     bool
+	clock, lastEmit, delay   float64
+	templateClock, pending   float64
+	started, burst           bool
+	nextGlobal, nextTemplate map[int]float64
+	globalDone, templateDone map[int]bool
+	children                 []*System
+	drop                     *System
+	heard                    []string
+}
+
+func (s *System) nested() []*System {
+	if s.drop == nil {
+		return s.children
+	}
+	return append(slices.Clone(s.children), s.drop)
+}
+
+// Sounds takes the sounds of the particles made since the last call.
+func (s *System) Sounds() []string {
+	out := s.heard
+	s.heard = nil
+	for _, c := range s.nested() {
+		out = append(out, c.Sounds()...)
+	}
+	return out
+}
+
+// scale multiplies particle movement, the emission offset and added positions.
+func (s *System) scale() float64 {
+	if m := s.Config.MoveScale; m != nil {
+		return s.Config.ParticleLifetime * *m
+	}
+	return s.Config.ParticleLifetime
 }
 
 // New creates a system from a config.
-func New(cfg Config) *System { return NewAt(cfg, 24, 24) }
+func New(cfg Config) *System { return NewAt(cfg, 0, 0) }
 
 // NewAt creates a system whose emitter starts at the given tile position.
 
@@ -143,7 +225,7 @@ func NewAt(cfg Config, x, y float64) *System {
 	if cfg.Y != nil {
 		y = *cfg.Y
 	}
-	cfg.Particles = slices.Clone(cfg.Particles)
+	cfg.Particles, cfg.Modifiers = slices.Clone(cfg.Particles), slices.Clone(cfg.Modifiers)
 	s := &System{Config: cfg, Emit: cfg.EmitAutomatically, X: x, Y: y, ScreenW: 800, ScreenH: 600, Frozen: cfg.Frozen, pending: cfg.AdvanceTime,
 		nextGlobal: map[int]float64{}, nextTemplate: map[int]float64{}, globalDone: map[int]bool{}, templateDone: map[int]bool{}}
 	if s.Config.MaxParticles <= 0 {
@@ -157,7 +239,7 @@ func NewAt(cfg Config, x, y float64) *System {
 		s.Config.ParticleLifetime = 1
 	}
 	for _, child := range cfg.Emitters {
-		s.children = append(s.children, NewAt(child, 24, 24))
+		s.children = append(s.children, NewAt(child, 0, 0))
 	}
 	s.delay = random(cfg.DelayMin, cfg.DelayMax)
 	return s
@@ -171,7 +253,7 @@ func (s *System) Layers() []*System {
 		if len(e.children) == 0 {
 			out = append(out, e)
 		}
-		for _, c := range append(slices.Clone(e.children), e.drops...) {
+		for _, c := range e.nested() {
 			walk(c)
 		}
 	}
@@ -202,7 +284,13 @@ func (s *System) Each(visit func(p *Particle, single bool)) {
 			if !e.Config.FirstInFront {
 				i = len(e.Particles) - 1 - n
 			}
-			visit(&e.Particles[i], images == 1)
+			p := &e.Particles[i]
+			if e.Config.AttachPosition {
+				moved := *p
+				moved.X, moved.Y = moved.X+e.X, moved.Y+e.Y
+				p = &moved
+			}
+			visit(p, images == 1)
 		}
 	}
 	statics(math.MaxInt)
@@ -218,7 +306,7 @@ func (s *System) Count() (n int) {
 
 // Clear removes every live particle.
 func (s *System) Clear() {
-	s.Particles, s.drops = nil, nil
+	s.Particles, s.drop, s.heard = nil, nil, nil
 	for _, c := range s.children {
 		c.Clear()
 	}
@@ -266,32 +354,22 @@ func (s *System) Step(dt float64) {
 		}
 	}
 	s.templates(dt)
-	s.drops = slices.DeleteFunc(s.drops, func(d *System) bool {
-		d.Step(dt)
-		return len(d.Particles) == 0 && !d.Config.EmitAutomatically
-	})
+	if s.drop != nil {
+		s.drop.X, s.drop.Y = s.X, s.Y
+		s.drop.Step(dt)
+	}
+	if !s.burst {
+		s.burst = true
+		for _, b := range s.Config.Emits {
+			s.emit(b.At)
+		}
+	}
 	if s.Emit && len(s.Config.Particles) > 0 {
 		switch {
 		case !s.started:
 			s.started, s.lastEmit = true, s.clock
-		case s.delay <= 0:
-			if s.clock-s.lastEmit >= 1.0/20 {
-				s.emit(0, s.Config.NrofParticles, false)
-				s.lastEmit = s.clock
-			}
-		case s.delay <= 0.05:
-			s.remainder += float64(s.Config.NrofParticles) * dt / max(s.delay, 0.001)
-			if n := int(s.remainder); n > 0 {
-				s.remainder -= float64(n)
-				s.emit(dt, n, true)
-			}
-			s.lastEmit = s.clock
-		case s.clock-s.lastEmit >= s.delay:
-			spread := 0.0
-			if s.delay <= 0.1 {
-				spread = s.delay
-			}
-			s.emit(spread, s.Config.NrofParticles, false)
+		case s.clock-s.lastEmit >= max(s.delay, frameDelta)-1e-9:
+			s.emit(nil)
 			s.lastEmit, s.delay = s.clock, random(s.Config.DelayMin, s.Config.DelayMax)
 		}
 	}
@@ -300,57 +378,21 @@ func (s *System) Step(dt float64) {
 		triggered[mi] = global(m) && m.Type == "impulse" && s.clock >= s.nextGlobal[mi]
 	}
 	onceApplied := map[int]bool{}
-	alive := s.Particles[:0]
+	alive, scale := s.Particles[:0], s.scale()
 	for i := range s.Particles {
 		p := &s.Particles[i]
 		age := p.Age + dt
-		if s.Config.CheckBelowTerrain && p.Z+p.VZ*dt <= 0 && p.Age < p.Life {
-			p.Z = 0
-			drop := s.Config.DropWater
-			if drop == nil {
-				drop = s.Config.Drop
-			}
-			if drop != nil {
-				d := NewAt(*drop, p.X, p.Y)
-				d.emit(0, d.Config.NrofParticles, false)
-				s.drops = append(s.drops, d)
-			}
-			continue
-		}
 		if age >= p.Life {
+			s.dropAt(p)
 			continue
 		}
 		for mi, m := range s.Config.Modifiers {
-			if global(m) {
-				continue
-			}
-			in := age >= m.MinTime && age <= m.MaxTime
 			switch {
-			case m.Type == "once" && in && !p.modsDone[mi]:
-				p.apply(m, 0, 0)
-				p.modsDone[mi] = true
-			case m.Type == "range" && in:
-				p.apply(m, age, dt)
-			case m.Type == "impulse" && age >= m.MinTime:
-				interval := m.MaxTime - m.MinTime
-				if interval <= 0 && m.MinTime == m.MaxTime {
-					interval = m.MaxTime
-				}
-				if interval > 0 {
-					n, last := int((age-m.MinTime)/interval), p.intervals[mi]
-					if last == 0 {
-						last = -1
-					}
-					if n > last {
-						p.apply(m, 0, 0)
-						p.intervals[mi] = n
-					}
-				} else if m.MinTime == 0 && m.MaxTime == 0 {
-					p.zeroImpulse(mi, m)
-				} else if in && !p.modsDone[mi] {
-					p.apply(m, 0, 0)
-					p.modsDone[mi] = true
-				}
+			case global(m):
+			case m.Type == "range":
+				p.ramp(m, age, dt, scale)
+			case m.Type == "once" || m.Type == "impulse":
+				p.fire(mi, m, age, scale)
 			}
 		}
 		for mi, m := range s.Config.Modifiers {
@@ -360,22 +402,25 @@ func (s *System) Step(dt float64) {
 			in := p.Age >= m.MinTime && p.Age <= m.MaxTime
 			switch {
 			case m.Type == "impulse" && triggered[mi]:
-				p.apply(m, 0, 0)
-			case m.Type == "range" && in:
-				p.apply(m, p.Age, dt)
+				p.change(m, scale)
+			case m.Type == "range":
+				p.ramp(m, p.Age, dt, scale)
 			case m.Type == "once" && in && !s.globalDone[mi]:
-				p.apply(m, 0, 0)
+				p.change(m, scale)
 				onceApplied[mi] = true
 			}
 		}
-		if !p.step(dt, s.Config.ParticleLifetime) {
+		p.step(dt, scale)
+		if s.Config.AutoRotation {
+			p.autoRotate()
+		}
+		if s.Config.CheckBelowTerrain && p.Z <= 0 {
+			p.Z = 0
+			s.dropAt(p)
 			continue
 		}
 		if s.Config.ForceAboveTerrain && p.Z < 0 {
 			p.Z = 0
-		}
-		if s.Config.AutoRotation {
-			p.CurRotation = p.Angle
 		}
 		if s.clip(p) {
 			alive = append(alive, *p)
@@ -405,7 +450,7 @@ func (s *System) templates(dt float64) {
 			run = !s.templateDone[mi] && (m.MinTime == 0 && m.MaxTime == 0 || in)
 			s.templateDone[mi] = s.templateDone[mi] || run
 		case "range":
-			run = in
+			run = true
 		case "impulse":
 			next, ok := s.nextTemplate[mi]
 			if !ok {
@@ -420,7 +465,7 @@ func (s *System) templates(dt float64) {
 			continue
 		}
 		for i := range s.Config.Particles {
-			if t := &s.Config.Particles[i]; t.Image != "" {
+			if t := &s.Config.Particles[i]; t.Image != "" || t.Ani != "" || t.Text != "" || t.Polygon != nil {
 				t.modify(m, now, dt)
 			}
 		}
@@ -428,87 +473,121 @@ func (s *System) templates(dt float64) {
 }
 
 func (t *Template) modify(m Modifier, now, dt float64) {
-	field := map[string]*float64{"alpha": &t.Alpha, "zoom": &t.Zoom, "red": &t.Red, "green": &t.Green, "blue": &t.Blue, "angle": &t.Angle, "zangle": &t.ZAngle, "speed": &t.Speed, "stretchx": &t.StretchX, "stretchy": &t.StretchY, "rotation": &t.Rotation, "spin": &t.Spin, "mode": &t.Mode, "lifetime": &t.Lifetime}[m.Attribute]
+	if m.Type == "range" {
+		if c, v, ok := m.ramp(now, dt); ok {
+			t.set(c.Attribute, c.Operation, v)
+		}
+		return
+	}
+	for _, c := range m.changes() {
+		t.set(c.Attribute, c.Operation, random(c.MinVal, c.MaxVal))
+	}
+}
+
+func (t *Template) set(attr, op string, v float64) {
+	field := map[string]*float64{"alpha": &t.Alpha, "zoom": &t.Zoom, "red": &t.Red, "green": &t.Green, "blue": &t.Blue, "angle": &t.Angle, "zangle": &t.ZAngle, "speed": &t.Speed, "stretchx": &t.StretchX, "stretchy": &t.StretchY, "rotation": &t.Rotation, "spin": &t.Spin, "mode": &t.Mode, "lifetime": &t.Lifetime}[attr]
 	if field == nil {
 		return
 	}
-	v := random(m.MinVal, m.MaxVal)
-	if m.Type == "range" {
-		k := 1.0
-		if m.MaxTime > m.MinTime {
-			k = max(0, min(1, (now-m.MinTime)/(m.MaxTime-m.MinTime)))
-		}
-		v = m.MinVal + (m.MaxVal-m.MinVal)*k
-	}
-	switch {
-	case m.Operation == "add" && m.Type == "range":
-		v = *field + v*dt
-	case m.Operation == "add":
+	switch op {
+	case "add":
 		v += *field
-	case m.Operation == "multiply":
+	case "multiply":
 		v *= *field
 	}
-	if slices.Contains([]string{"alpha", "zoom", "red", "green", "blue", "stretchx"}, m.Attribute) {
+	switch attr {
+	case "alpha", "zoom", "red", "green", "blue":
 		v = max(0, v)
+	case "stretchx", "stretchy":
+		v = limitStretch(v)
 	}
 	*field = v
 }
 
+// limitStretch keeps a stretch between 0.001 and 32 in either direction.
+func limitStretch(v float64) float64 {
+	size := max(0.001, min(32, math.Abs(v)))
+	if v > 0 {
+		return size
+	}
+	return -size
+}
+
 func (s *System) clip(p *Particle) bool {
 	c := s.Config
-	if c.NoClipping || c.ClippingBox == nil && !c.ClipToScreen {
+	if c.NoClipping {
 		return true
 	}
-	box := [6]float64{-s.X, -s.Y, -1000000, s.ScreenW/16 - s.X, s.ScreenH/16 - s.Y, 1000000}
+	box := [6]float64{-64, -64, -64, 64, 64, 64}
 	if c.ClippingBox != nil {
 		box = *c.ClippingBox
+	}
+	if c.ClipToScreen {
+		box[0], box[1], box[3], box[4] = -s.ScreenW/32-s.X, -s.ScreenH/32-s.Y, s.ScreenW/32-s.X, s.ScreenH/32-s.Y
+	}
+	x, y := p.X, p.Y
+	if !c.AttachPosition {
+		x, y = x-s.X, y-s.Y
 	}
 	if p.Z < box[2] || p.Z >= box[5] {
 		return false
 	}
 	padX, padY := max(0.5, math.Abs(p.CurZoom*p.StretchX)*0.5), max(0.5, math.Abs(p.CurZoom*p.StretchY)*0.5)
-	if p.X+padX >= box[0] && p.X-padX < box[3] && p.Y+padY >= box[1] && p.Y-padY < box[4] {
+	if x+padX >= box[0] && x-padX < box[3] && y+padY >= box[1] && y-padY < box[4] {
 		return true
 	}
 	w, h := box[3]-box[0], box[4]-box[1]
 	if !c.WrapToClippingBox || w <= 0 || h <= 0 {
 		return false
 	}
-	p.X, p.Y = p.X-math.Floor((p.X-box[0])/w)*w, p.Y-math.Floor((p.Y-box[1])/h)*h
+	p.X, p.Y = p.X-math.Floor((x-box[0])/w)*w, p.Y-math.Floor((y-box[1])/h)*h
 	return true
 }
 
-func (s *System) emit(spread float64, requested int, replace bool) {
-	if requested < 1 || s.Config.MaxParticles < 1 {
+// dropAt makes the drop emitter's particles where a particle ended; the preview has no water, so the water emitter stays idle.
+func (s *System) dropAt(p *Particle) {
+	if s.Config.Drop == nil {
 		return
 	}
-	if replace {
-		if overflow := len(s.Particles) + requested - s.Config.MaxParticles; overflow > 0 {
-			s.Particles = s.Particles[min(overflow, len(s.Particles)):]
+	if s.drop == nil {
+		s.drop = NewAt(*s.Config.Drop, s.X, s.Y)
+	}
+	at := [3]float64{p.X, p.Y, p.Z}
+	if s.Config.AttachPosition {
+		at[0], at[1] = at[0]+s.X, at[1]+s.Y
+	}
+	s.drop.emit(&at)
+}
+
+// emit makes one burst at the emitter, or at a world position.
+func (s *System) emit(at *[3]float64) {
+	if at == nil && s.delay > 0 && s.delay <= 0.05 {
+		if over := len(s.Particles) + min(s.Config.NrofParticles, s.Config.MaxParticles) - s.Config.MaxParticles; over > 0 {
+			s.Particles = s.Particles[min(over, len(s.Particles)):]
 		}
 	}
-	count := min(requested, s.Config.MaxParticles-len(s.Particles))
+	count := min(s.Config.NrofParticles, s.Config.MaxParticles-len(s.Particles))
 	var types []int
 	for i := 0; i < max(1, min(s.Config.ParticleTypes, len(s.Config.Particles))) && i < len(s.Config.Particles); i++ {
-		if t := s.Config.Particles[i]; t.Image != "" || t.Text != "" || t.Polygon != nil {
+		if t := s.Config.Particles[i]; t.Image != "" || t.Ani != "" || t.Text != "" || t.Polygon != nil {
 			types = append(types, i)
 		}
 	}
 	if len(types) == 0 {
 		return
 	}
-	life, off := s.Config.ParticleLifetime, s.Config.Offset
-	for i := 0; i < count; i++ {
+	scale, off, shift := s.scale(), s.Config.Offset, [3]float64{s.X, s.Y, 0}
+	if at != nil {
+		shift = *at
+	}
+	if s.Config.AttachPosition {
+		shift[0], shift[1] = shift[0]-s.X, shift[1]-s.Y
+	} else if s.Config.EmitAtTerrainHeight {
+		shift[2] = 0
+	}
+	for range count {
 		t := s.Config.Particles[types[rand.Intn(len(types))]]
-		p := Particle{Template: t, Life: t.Lifetime, X: s.X + off[0]*life, Y: s.Y + off[1]*life, Z: off[2] * life, CurZoom: t.Zoom, CurAlpha: t.Alpha, CurRed: t.Red, CurGreen: t.Green, CurBlue: t.Blue, CurRotation: t.Rotation, modsDone: map[int]bool{}, intervals: map[int]int{}, steps: map[int]int{}}
-		if f := s.Config.MovementFactor; f != 0 {
-			angle, distance := math.Atan2(off[1], off[0])+f, math.Hypot(off[0], off[1])*life
-			p.X, p.Y = s.X+math.Cos(angle)*distance, s.Y+math.Sin(angle)*distance
-		}
-		if s.Config.EmitAtTerrainHeight {
-			p.Z = 0
-		}
-		p.X, p.Y, p.Z = p.X+t.Offset[0], p.Y+t.Offset[1], p.Z+t.Offset[2]
+		p := Particle{Template: t, Life: t.Lifetime, X: off[0]*scale + shift[0] + t.Offset[0], Y: off[1]*scale + shift[1] + t.Offset[1], Z: off[2]*scale + shift[2] + t.Offset[2], CurZoom: t.Zoom, CurAlpha: t.Alpha, CurRed: t.Red, CurGreen: t.Green, CurBlue: t.Blue, CurRotation: t.Rotation, due: map[int]float64{}}
 		if p.Life <= 0 {
 			p.Life = 1
 		}
@@ -523,20 +602,15 @@ func (s *System) emit(spread float64, requested int, replace bool) {
 			p.move(v[0], v[1], v[2])
 		}
 		for mi, m := range s.Config.Modifiers {
-			if global(m) || m.MinTime != 0 || m.MaxTime != 0 {
-				continue
-			}
-			if m.Type == "once" {
-				p.apply(m, 0, 0)
-				p.modsDone[mi] = true
-			} else if m.Type == "impulse" {
-				p.zeroImpulse(mi, m)
+			if !global(m) && (m.Type == "once" || m.Type == "impulse") {
+				p.fire(mi, m, 0, scale)
 			}
 		}
-		if spread > 0 && count > 1 {
-			if age := min(p.Life-0.001, spread*((float64(i)+rand.Float64())/float64(count))); age > 0 {
-				p.step(age, life)
-			}
+		if s.Config.AutoRotation {
+			p.autoRotate()
+		}
+		if names := strings.Split(t.Sound, ","); t.Sound != "" && len(s.heard) < 32 {
+			s.heard = append(s.heard, strings.TrimSpace(names[rand.Intn(len(names))]))
 		}
 		s.Particles = append(s.Particles, p)
 	}
@@ -546,12 +620,17 @@ func global(m Modifier) bool { return strings.EqualFold(m.Scope, "global") }
 
 func random(lo, hi float64) float64 { return rand.Float64()*(hi-lo) + lo }
 
-func (p *Particle) step(dt, scale float64) bool {
-	if p.Age += dt; p.Age >= p.Life {
-		return false
-	}
+func (p *Particle) step(dt, scale float64) {
+	p.Age += dt
 	p.X, p.Y, p.Z, p.CurRotation = p.X+p.VX*dt*scale, p.Y+p.VY*dt*scale, p.Z+p.VZ*dt*scale, p.CurRotation+p.Spin*dt
-	return true
+}
+
+// autoRotate turns a particle to its direction; animations are drawn a quarter turn back.
+func (p *Particle) autoRotate() {
+	p.CurRotation = p.Angle
+	if p.Ani != "" {
+		p.CurRotation -= math.Pi / 2
+	}
 }
 
 func (p *Particle) updateVelocity() {
@@ -573,17 +652,38 @@ func (p *Particle) move(x, y, z float64) {
 	p.Speed = math.Sqrt(x*x + y*y + z*z)
 }
 
-func (p *Particle) zeroImpulse(mi int, m Modifier) {
-	step := int(p.Age*30) + 1
-	if p.steps[mi] == step {
+// fire applies a once or impulse modifier when its random wait has passed.
+func (p *Particle) fire(mi int, m Modifier, age, scale float64) {
+	at, ok := p.due[mi]
+	if !ok {
+		at = random(m.MinTime, m.MaxTime)
+		p.due[mi] = at
+	}
+	if age < at-1e-9 {
 		return
 	}
-	p.apply(m, 0, 0)
-	p.steps[mi] = step
+	p.change(m, scale)
+	p.due[mi] = math.Inf(1)
+	if m.Type == "impulse" {
+		p.due[mi] = age + max(frameDelta, random(m.MinTime, m.MaxTime))
+	}
 }
 
-func (p *Particle) apply(m Modifier, age, dt float64) {
-	attr, v := strings.ToLower(m.Attribute), 0.0
+func (p *Particle) change(m Modifier, scale float64) {
+	for _, c := range m.changes() {
+		p.set(c.Attribute, c.Operation, random(c.MinVal, c.MaxVal), scale)
+	}
+}
+
+func (p *Particle) ramp(m Modifier, age, dt, scale float64) {
+	if c, v, ok := m.ramp(age, dt); ok {
+		p.set(c.Attribute, c.Operation, v, scale)
+	}
+}
+
+// set combines a value with one attribute; additions to the position are scaled like movement.
+func (p *Particle) set(attr, op string, v, scale float64) {
+	attr = strings.ToLower(attr)
 	var field *float64
 	switch attr {
 	case "x":
@@ -620,36 +720,25 @@ func (p *Particle) apply(m Modifier, age, dt float64) {
 		field = &p.VY
 	case "movez":
 		field = &p.VZ
+	case "spin":
+		field = &p.Spin
 	default:
 		return
 	}
-	if m.Type == "range" {
-		if age < m.MinTime || age > m.MaxTime {
-			return
+	switch op {
+	case "add":
+		if attr == "x" || attr == "y" || attr == "z" {
+			v *= scale
 		}
-		t := 1.0
-		if m.MaxTime > m.MinTime {
-			t = max(0, min(1, (age-m.MinTime)/(m.MaxTime-m.MinTime)))
-		}
-		v = m.MinVal + (m.MaxVal-m.MinVal)*t
-		if m.Operation == "add" {
-			if dt == 0 {
-				dt = 0.016
-			}
-			v = *field + v*dt
-		}
-	} else {
-		v = random(m.MinVal, m.MaxVal)
-		if m.Operation == "add" {
-			v += *field
-		}
-	}
-	if m.Operation == "multiply" {
+		v += *field
+	case "multiply":
 		v *= *field
 	}
 	switch attr {
-	case "alpha", "zoom":
+	case "alpha", "zoom", "red", "green", "blue":
 		*field = max(0, v)
+	case "stretchx", "stretchy":
+		*field = limitStretch(v)
 	case "angle":
 		p.Angle = v - math.Floor(v/(math.Pi*2))*math.Pi*2
 		p.updateVelocity()
@@ -708,7 +797,7 @@ var Presets = []Config{
 		Particles: []Template{{Image: "light4.png", Zoom: 0.3, Red: 1, Green: 0.5, Blue: 0.8, Alpha: 0.3, Mode: 0.2, Lifetime: 0.8, Angle: 1.57, Speed: 2.5, StretchX: 1, StretchY: 1, Layer: 3}},
 		Modifiers: []Modifier{
 			{Scope: "local", Type: "once", Attribute: "angle", Operation: "replace", MinVal: 0.97, MaxVal: 2.17},
-			{Scope: "local", Type: "once", Attribute: "x", Operation: "replace", MinVal: 21, MaxVal: 22},
+			{Scope: "local", Type: "once", Attribute: "x", Operation: "replace", MinVal: -3, MaxVal: -2},
 			{Scope: "local", Type: "once", Attribute: "speed", Operation: "replace", MinVal: 2.5, MaxVal: 10},
 			{Scope: "local", Type: "range", MinTime: 0, MaxTime: 0.5, Attribute: "alpha", Operation: "replace", MinVal: 0.4, MaxVal: 0.15},
 			{Scope: "local", Type: "range", MinTime: 0, MaxTime: 0.5, Attribute: "zoom", Operation: "replace", MinVal: 1, MaxVal: 0.1},
@@ -726,14 +815,24 @@ var Presets = []Config{
 			{Scope: "local", Type: "range", MinTime: 0.8, MaxTime: 1, Attribute: "zoom", Operation: "replace", MinVal: 2, MaxVal: 0},
 		},
 	},
+	scripted("Teleporter", teleporterScript),
 }
 
-// Source returns a GS2-style emitter script for the config.
+// Source returns a GS2-style emitter script for the config; scripts with several emitters keep their own text.
 func Source(c Config) string {
+	if c.Script != "" && len(c.Emitters) > 0 {
+		return c.Script
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "//#CLIENTSIDE\nfunction onCreated() {\n  with (findimg(200)) {\n    layer = %d;\n    x = thiso.x;\n    y = thiso.y;\n    with (emitter) {\n", c.Layer)
 	fmt.Fprintf(&b, "      delaymin = %g;\n      delaymax = %g;\n      nrofparticles = %d;\n      maxparticles = %d;\n      emitautomatically = %t;\n      firstinfront = %t;\n", c.DelayMin, c.DelayMax, c.NrofParticles, c.MaxParticles, c.EmitAutomatically, c.FirstInFront)
 	fmt.Fprintf(&b, "      particletypes = %d;\n      emissionoffset = {%g, %g, %g};\n", max(1, len(c.Particles)), c.Offset[0], c.Offset[1], c.Offset[2])
+	if c.AttachPosition {
+		b.WriteString("      attachposition = true;\n")
+	}
+	if c.MoveScale != nil {
+		fmt.Fprintf(&b, "      movementfactor = %g;\n", *c.MoveScale)
+	}
 	for i, t := range c.Particles {
 		fmt.Fprintf(&b, "      with (particles[%d]) {\n        image = \"%s\";\n", i, t.Image)
 		for _, f := range []struct {
@@ -742,6 +841,26 @@ func Source(c Config) string {
 		}{{"zoom", t.Zoom}, {"red", t.Red}, {"green", t.Green}, {"blue", t.Blue}, {"alpha", t.Alpha}, {"mode", t.Mode}, {"lifetime", t.Lifetime}, {"angle", t.Angle}, {"zangle", t.ZAngle}, {"speed", t.Speed}, {"rotation", t.Rotation}, {"spin", t.Spin}, {"stretchx", t.StretchX}, {"stretchy", t.StretchY}, {"layer", float64(t.Layer)}} {
 			fmt.Fprintf(&b, "        %s = %g;\n", f.name, f.value)
 		}
+		for _, f := range [][2]string{{"ani", t.Ani}, {"text", t.Text}, {"sound", t.Sound}, {"font", t.Font}, {"style", t.Style}} {
+			if f[1] != "" {
+				fmt.Fprintf(&b, "        %s = \"%s\";\n", f[0], f[1])
+			}
+		}
+		if t.Ani != "" {
+			fmt.Fprintf(&b, "        dir = %d;\n", t.Dir)
+		}
+		if t.Part != [4]int{} {
+			fmt.Fprintf(&b, "        partx = %d;\n        party = %d;\n        partw = %d;\n        parth = %d;\n", t.Part[0], t.Part[1], t.Part[2], t.Part[3])
+		}
+		if t.OwnCenter {
+			fmt.Fprintf(&b, "        useowncenter = true;\n        rotationcenter = {%g, %g};\n", t.Center[0], t.Center[1])
+		}
+		if t.Shadow {
+			b.WriteString("        textshadow = true;\n")
+		}
+		if t.CustomShadow {
+			fmt.Fprintf(&b, "        shadowoffset = {%g, %g};\n        shadowcolor = {%g, %g, %g, %g};\n", t.Shift[0], t.Shift[1], t.Tint[0], t.Tint[1], t.Tint[2], t.Tint[3])
+		}
 		b.WriteString("      }\n")
 	}
 	for _, m := range c.Modifiers {
@@ -749,7 +868,21 @@ func Source(c Config) string {
 		if strings.EqualFold(m.Scope, "global") {
 			scope = "global"
 		}
-		fmt.Fprintf(&b, "      add%smodifier(\"%s\", %g, %g, \"%s\", \"%s\", %g, %g);\n", scope, m.Type, m.MinTime, m.MaxTime, m.Attribute, m.Operation, m.MinVal, m.MaxVal)
+		variable := ""
+		if len(m.Extra) > 0 {
+			variable = "temp.mod = "
+		}
+		fmt.Fprintf(&b, "      %sadd%smodifier(\"%s\", %g, %g, \"%s\", \"%s\", %g, %g);\n", variable, scope, m.Type, m.MinTime, m.MaxTime, m.Attribute, m.Operation, m.MinVal, m.MaxVal)
+		for _, e := range m.Extra {
+			fmt.Fprintf(&b, "      temp.mod.addmod(\"%s\", \"%s\", %g, %g);\n", e.Attribute, e.Operation, e.MinVal, e.MaxVal)
+		}
+	}
+	for _, e := range c.Emits {
+		if e.At == nil {
+			b.WriteString("      emit();\n")
+		} else {
+			fmt.Fprintf(&b, "      emitat({%g, %g, %g});\n", e.At[0], e.At[1], e.At[2])
+		}
 	}
 	b.WriteString("    }\n  }\n}")
 	return b.String()

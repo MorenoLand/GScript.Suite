@@ -79,7 +79,6 @@ func (a *App) drawCSSDialog(c *ui.Context, window image.Rectangle) {
 	ed := a.cssEditor
 	dp := func(v int) int { return c.Gtx.Metric.Dp(unit.Dp(v)) }
 	r := centered(window, min(dp(660), window.Dx()-20), max(dp(280), window.Dy()*80/100))
-	a.modalBackdrop(c, window)
 	ui.MarkRect("cssDialog", r)
 	ui.Fill(c.Ops(), r, c.Th.DialogBg)
 	ui.Stroke(c.Ops(), r, 2, c.Th.Border)

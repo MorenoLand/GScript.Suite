@@ -226,7 +226,6 @@ func (a *App) drawTilesetDialog(c *ui.Context, window image.Rectangle) {
 		return
 	}
 	a.modalBlockOnly(c, window)
-	a.modalBackdrop(c, window)
 	if a.tsDlg.order {
 		a.drawTilesetOrder(c, window)
 		return
@@ -235,7 +234,6 @@ func (a *App) drawTilesetDialog(c *ui.Context, window image.Rectangle) {
 	if a.tsDlg != nil && a.tsDlg.form != nil {
 		_, block := a.area("tiledefBlock").Update(c.Gtx, window, pointer.CursorDefault)
 		block()
-		a.modalBackdrop(c, window)
 		if a.tsDlg.form.picking {
 			a.drawTiledefPicker(c, window)
 		} else {

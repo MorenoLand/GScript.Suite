@@ -760,7 +760,6 @@ func (a *App) drawSetshapeModals(c *ui.Context, s *setshapeTool, window image.Re
 		}
 	}
 	if s.ShowImport {
-		a.modalBackdrop(c, window)
 		r := centered(window, 500, 369)
 		ui.MarkRect("ssImportDialog", r)
 		frame(r, "Import Setshape2")

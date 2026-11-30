@@ -34,6 +34,7 @@ type scriptAssist struct {
 	pointer    image.Point
 	anchor     image.Point
 	confirmed  bool
+	offset     int
 }
 
 // scriptCompletion records confirmed suggestions, which insert text without a change event.
@@ -175,7 +176,7 @@ func (a *App) layoutScriptEditor(c *ui.Context, area image.Rectangle, state **sc
 	s.popup.Theme, s.popup.HighlightColor, s.popup.TextSize = s.theme, selected, 12
 	s.popup.Size = image.Pt(min(c.Gtx.Dp(unit.Dp(430)), area.Dx()), min(c.Gtx.Dp(unit.Dp(200)), area.Dy()))
 	for {
-		e, ok := c.Gtx.Event(pointer.Filter{Target: s, Kinds: pointer.Move | pointer.Leave | pointer.Press | pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1000, Max: 1000}})
+		e, ok := c.Gtx.Event(pointer.Filter{Target: s, Kinds: pointer.Move | pointer.Leave | pointer.Press})
 		if !ok {
 			break
 		}
@@ -213,6 +214,17 @@ func (a *App) layoutScriptEditor(c *ui.Context, area image.Rectangle, state **sc
 		defer clip.Rect(image.Rectangle{Max: area.Size()}).Push(c.Ops()).Pop()
 		event.Op(c.Ops(), s)
 	}()
+	if _, _, top, bottom := ed.ScrollRatio(); bottom-top > 0 && bottom-top < 1 {
+		content := int(float32(area.Dy()) / (bottom - top))
+		offset := clamp(int(top*float32(content)), 0, content-area.Dy())
+		if offset != s.offset {
+			s.offset, s.hover = offset, nil
+		}
+		next := offset
+		if a.scrollBar(c, "codeScroll", area, &next, content); next != offset {
+			ed.Scroll(c.Gtx, 0, float32(next-offset)/float32(content))
+		}
+	}
 	if s.confirmed {
 		s.confirmed, changed = false, true
 		c.Gtx.Execute(op.InvalidateCmd{})

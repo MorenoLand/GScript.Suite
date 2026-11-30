@@ -30,7 +30,6 @@ import (
 )
 
 func (a *App) drawParticleExport(c *ui.Context, window image.Rectangle) {
-	a.modalBackdrop(c, window)
 	w := c.Gtx.Metric.Dp(unit.Dp(390))
 	h := c.Gtx.Metric.Dp(unit.Dp(370))
 	r := image.Rect(window.Min.X+(window.Dx()-w)/2, window.Min.Y+(window.Dy()-h)/2, window.Min.X+(window.Dx()-w)/2+w, window.Min.Y+(window.Dy()-h)/2+h)
