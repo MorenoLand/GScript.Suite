@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.4",
+    "date": "2026-11-30",
+    "tag": "GSuite",
+    "changes": [
+      "Particle scripts support emit(), emitat(), addmod(), attachposition and spin modifiers",
+      "Particles can show animations, image parts, custom rotation centers, styled text with shadows and play sounds",
+      "Drop emitters also fire when a particle's lifetime ends",
+      "Once and impulse modifiers wait a random time between their two times, range modifiers ignore multiply and reach their final value, and stretch is limited",
+      "movementfactor scales particle movement, particles are clipped to 64 tiles around the emitter, and emissions run at most once per frame without replacing live particles",
+      "Script and particle code editors have a scrollbar"
+    ]
+  },
+  {
     "version": "1.0.3",
     "date": "2026-11-29",
     "tag": "GSuite",

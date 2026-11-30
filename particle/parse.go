@@ -33,7 +33,12 @@ var (
 	yRe                = regexp.MustCompile(`(?i)^y\s*=\s*(.+?);?$`)
 	onlyParticleRe     = regexp.MustCompile(`(?i)^emitter\.particle\.(\w+)\s*=\s*(.+?);?$`)
 	onlyEmitterRe      = regexp.MustCompile(`(?i)^emitter\.(\w+)\s*=\s*(.+?);?$`)
-	strictLocalRe      = regexp.MustCompile(`(?i)^emitter\.addlocalmodifier` + modifierArgs)
+	strictLocalRe      = regexp.MustCompile(`(?i)^(?:[\w.]+\s*=\s*)?emitter\.addlocalmodifier` + modifierArgs)
+	addModRe           = regexp.MustCompile(`(?i)(?:([\w.]+)\.)?\baddmod\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*([^,]+)\s*,\s*((?:[^),]|\([^)]*\))+)\s*\)`)
+	modVarRe           = regexp.MustCompile(`(?i)([\w.]+)\s*=\s*(?:emitter\.)?add(?:local|global|emit|template)modifier`)
+	withModRe          = regexp.MustCompile(`(?i)^with\s*\(\s*(.*?)\s*\)\s*\{?$`)
+	emitRe             = regexp.MustCompile(`(?i)^(?:emitter\.)?emit\s*\(\s*\)\s*;?$`)
+	emitAtRe           = regexp.MustCompile(`(?i)^(?:emitter\.)?emitat\s*\(\s*(.+?)\s*\)\s*;?$`)
 	advancedRe         = regexp.MustCompile(`(?i)findimg\s*\(|emitter\.particle\.`)
 	conditionalRe      = regexp.MustCompile(`(?i)if\s*\(\s*this\.attr\[2\]\s*==\s*"Graal5516715"\s*\)\s*\{([^{}]*)\}\s*else\s*\{([^{}]*)\}`)
 	loopRe             = regexp.MustCompile(`(?i)for\s*\(\s*temp\.(\w+)\s*=\s*([^;]+)\s*;\s*temp\.(\w+)\s*<\s*([^;]+)\s*;\s*temp\.(\w+)\+\+\s*\)`)
@@ -57,7 +62,7 @@ type env map[string]float64
 
 func newEnv(loopVar string, loopValue int, time float64) env {
 	modifier := time * (math.Pi / 3.2)
-	e := env{"pi": math.Pi, "thiso.x": 24, "thiso.y": 24, "thiso.modifier": modifier, "lights": 10, "radius": 5 + math.Cos(modifier), "inc": math.Pi * 2 / 10, "x": 24, "y": 24}
+	e := env{"pi": math.Pi, "thiso.x": 24, "thiso.y": 24, "this.x": 24, "this.y": 24, "thiso.modifier": modifier, "lights": 10, "radius": 5 + math.Cos(modifier), "inc": math.Pi * 2 / 10, "x": 24, "y": 24}
 	if loopVar != "" {
 		e["temp."+strings.ToLower(loopVar)] = float64(loopValue)
 	}
@@ -255,7 +260,7 @@ func numberList(text string) (out []float64) {
 	if m := listRe.FindStringSubmatch(text); m != nil {
 		text = m[1]
 	}
-	for _, v := range strings.Split(text, ",") {
+	for _, v := range strings.Split(strings.Trim(strings.TrimSpace(text), `"';`), ",") {
 		out = append(out, numeric(v))
 	}
 	return out
@@ -267,7 +272,21 @@ func boolValue(text string) bool {
 }
 
 func newTemplate() Template {
-	return Template{Zoom: 1, Alpha: 1, Red: 1, Green: 1, Blue: 1, StretchX: 1, StretchY: 1}
+	return Template{Zoom: 1, Alpha: 1, Red: 1, Green: 1, Blue: 1, StretchX: 1, StretchY: 1, Dir: 2}
+}
+
+// customShadow replaces the default shadow, one pixel down and right in black, with the template's own.
+func (t *Template) customShadow() {
+	if !t.CustomShadow {
+		t.CustomShadow, t.Shift, t.Tint = true, [2]float64{1, 1}, [4]float64{0, 0, 0, 1}
+	}
+}
+
+func direction(text string) int {
+	if i := slices.Index([]string{"up", "left", "down", "right"}, strings.ToLower(stringValue(text))); i >= 0 {
+		return i
+	}
+	return int(numeric(stringValue(text))) & 3
 }
 
 func setParticle(t *Template, prop, value string, number func(string) float64) {
@@ -280,6 +299,32 @@ func setParticle(t *Template, prop, value string, number func(string) float64) {
 		t.Sound = stringValue(value)
 	case "polygon":
 		t.Polygon = numberList(value)
+	case "ani":
+		name, dir, found := strings.Cut(stringValue(value), ",")
+		t.Ani = strings.TrimSpace(name)
+		if found {
+			t.Dir = direction(dir)
+		}
+	case "dir":
+		t.Dir = direction(value)
+	case "font":
+		t.Font = stringValue(value)
+	case "style":
+		t.Style = stringValue(value)
+	case "textshadow":
+		t.Shadow = boolValue(value)
+	case "useowncenter":
+		t.OwnCenter = boolValue(value)
+	case "rotationcenter":
+		copy(t.Center[:], numberList(value))
+	case "shadowoffset":
+		t.customShadow()
+		copy(t.Shift[:], numberList(value))
+	case "shadowcolor":
+		t.customShadow()
+		copy(t.Tint[:], numberList(value))
+	case "partx", "party", "partw", "parth":
+		t.Part[strings.IndexByte("xywh", prop[4])] = max(0, min(16000, int(number(value))))
 	case "offset", "attachoffset":
 		t.Offset = arrayValue(value)
 	case "movementvector":
@@ -296,6 +341,9 @@ func setParticle(t *Template, prop, value string, number func(string) float64) {
 		fields := map[string]*float64{"zoom": &t.Zoom, "red": &t.Red, "green": &t.Green, "blue": &t.Blue, "alpha": &t.Alpha, "mode": &t.Mode, "lifetime": &t.Lifetime, "angle": &t.Angle, "zangle": &t.ZAngle, "speed": &t.Speed, "rotation": &t.Rotation, "spin": &t.Spin, "stretchx": &t.StretchX, "stretchy": &t.StretchY}
 		if f := fields[prop]; f != nil {
 			*f = number(value)
+			if prop == "stretchx" || prop == "stretchy" {
+				*f = limitStretch(*f)
+			}
 		} else if prop == "layer" {
 			t.Layer = int(number(value))
 		}
@@ -310,7 +358,7 @@ func (c *Config) particle(i int) *Template {
 }
 
 func (c *Config) assign(prop, value string) bool {
-	flags := map[string]*bool{"emitautomatically": &c.EmitAutomatically, "firstinfront": &c.FirstInFront, "checkbelowterrain": &c.CheckBelowTerrain, "forceaboveterrain": &c.ForceAboveTerrain, "emitatterrainheight": &c.EmitAtTerrainHeight, "autorotation": &c.AutoRotation, "wraptoclippingbox": &c.WrapToClippingBox, "cliptoscreen": &c.ClipToScreen, "noclipping": &c.NoClipping, "isfrozen": &c.Frozen}
+	flags := map[string]*bool{"emitautomatically": &c.EmitAutomatically, "firstinfront": &c.FirstInFront, "checkbelowterrain": &c.CheckBelowTerrain, "forceaboveterrain": &c.ForceAboveTerrain, "emitatterrainheight": &c.EmitAtTerrainHeight, "autorotation": &c.AutoRotation, "wraptoclippingbox": &c.WrapToClippingBox, "cliptoscreen": &c.ClipToScreen, "noclipping": &c.NoClipping, "isfrozen": &c.Frozen, "attachposition": &c.AttachPosition}
 	if f := flags[prop]; f != nil {
 		*f = boolValue(value)
 		return true
@@ -342,10 +390,11 @@ func (c *Config) assign(prop, value string) bool {
 	case "particlelifetime":
 		c.ParticleLifetime = numeric(value)
 	case "movementfactor":
-		c.MovementFactor = numeric(value)
+		v := numeric(value)
+		c.MoveScale = &v
 	case "layer":
 		c.Layer = int(numeric(value))
-	case "attachposition", "continueafterdestroy", "showontop", "showonground", "switchyandzaxis":
+	case "continueafterdestroy", "showontop", "showonground", "switchyandzaxis":
 	default:
 		return false
 	}
@@ -361,9 +410,75 @@ func newModifier(m []string, scope string) Modifier {
 	return Modifier{Scope: scope, Type: strings.ToLower(m[1]), MinTime: gs2Value(m[2], e), MaxTime: gs2Value(m[3], e), Attribute: strings.ToLower(m[4]), Operation: strings.ToLower(m[5]), MinVal: gs2Value(m[6], e), MaxVal: gs2Value(last, e)}
 }
 
+// modRef is where a parsed modifier sits, so addmod can extend it.
+type modRef struct {
+	template bool
+	index    int
+}
+
+func (c *Config) addModifier(line string, m Modifier, template bool) {
+	list := &c.Modifiers
+	if template {
+		list = &c.TemplateModifiers
+	}
+	*list = append(*list, m)
+	c.recent = &modRef{template, len(*list) - 1}
+	if v := modVarRe.FindStringSubmatch(line); v != nil {
+		if c.vars == nil {
+			c.vars = map[string]modRef{}
+		}
+		c.vars[strings.ToLower(v[1])] = *c.recent
+	}
+}
+
+func (c *Config) addMod(m []string) {
+	ref := c.recent
+	if r, ok := c.vars[strings.ToLower(m[1])]; ok {
+		ref = &r
+	}
+	if ref == nil {
+		return
+	}
+	list := c.Modifiers
+	if ref.template {
+		list = c.TemplateModifiers
+	}
+	if ref.index < len(list) {
+		e := newEnv("", 0, 0)
+		list[ref.index].Extra = append(list[ref.index].Extra, Change{strings.ToLower(m[2]), strings.ToLower(m[3]), gs2Value(m[4], e), gs2Value(m[5], e)})
+	}
+}
+
 func (c *Config) statement(line string) bool {
+	if m := addModRe.FindStringSubmatch(line); m != nil {
+		c.addMod(m)
+		return true
+	}
 	if m := emitModifierRe.FindStringSubmatch(line); m != nil {
-		c.TemplateModifiers = append(c.TemplateModifiers, newModifier(m, "local"))
+		c.addModifier(line, newModifier(m, "local"), true)
+		return true
+	}
+	if m := withModRe.FindStringSubmatch(line); m != nil {
+		if r, ok := c.vars[strings.ToLower(m[1])]; ok {
+			c.recent = &r
+			return true
+		}
+	}
+	if emitRe.MatchString(line) {
+		c.Emits = append(c.Emits, Burst{})
+		return true
+	}
+	if m := emitAtRe.FindStringSubmatch(line); m != nil {
+		text, e, at := m[1], newEnv("", 0, 0), [3]float64{}
+		if list := listRe.FindStringSubmatch(text); list != nil {
+			text = list[1]
+		}
+		for i, v := range strings.Split(strings.Trim(text, `"'`), ",") {
+			if i < 3 {
+				at[i] = gs2Value(v, e)
+			}
+		}
+		c.Emits = append(c.Emits, Burst{At: &at})
 		return true
 	}
 	if m := advanceRe.FindStringSubmatch(line); m != nil {
@@ -371,7 +486,7 @@ func (c *Config) statement(line string) bool {
 		return true
 	}
 	if removeModifiersRe.MatchString(line) {
-		c.Modifiers, c.TemplateModifiers = nil, nil
+		c.Modifiers, c.TemplateModifiers, c.vars, c.recent = nil, nil, nil, nil
 		return true
 	}
 	return removeParticlesRe.MatchString(line)
@@ -514,10 +629,10 @@ func advancedEmitter(body, loopVar string, loopValue int) *Config {
 		} else if m := onlyEmitterRe.FindStringSubmatch(line); m != nil && c.assign(strings.ToLower(m[1]), strings.TrimSpace(m[2])) {
 		} else if c.statement(line) {
 		} else if m := strictLocalRe.FindStringSubmatch(line); m != nil {
-			c.Modifiers = append(c.Modifiers, newModifier(m, "local"))
+			c.addModifier(line, newModifier(m, "local"), false)
 		}
 	}
-	if c.Particles[0].Image == "" {
+	if t := c.Particles[0]; t.Image == "" && t.Ani == "" && t.Text == "" {
 		return nil
 	}
 	if loopVar != "" && (xExpr != "" || yExpr != "" || angleExpr != "") {
@@ -589,6 +704,27 @@ func Parse(code string) Config {
 	for _, raw := range strings.Split(code, "\n") {
 		line := stripComment(raw)
 		if line == "" {
+			continue
+		}
+		target := &config
+		if inDrop {
+			target = drop
+		}
+		if m := withModRe.FindStringSubmatch(line); m != nil {
+			if _, known := target.vars[strings.ToLower(m[1])]; known || strings.Contains(strings.ToLower(m[1]), "modifier(") {
+				if !target.statement(line) {
+					target.modifier(line)
+				}
+				if inDrop {
+					dropContext = append(dropContext, "modifier")
+				} else {
+					context = append(context, "modifier")
+				}
+				continue
+			}
+		}
+		if addModRe.MatchString(line) {
+			target.statement(line)
 			continue
 		}
 		if m := dropRe.FindStringSubmatch(line); m != nil {
@@ -701,11 +837,11 @@ func Parse(code string) Config {
 
 func (c *Config) modifier(line string) bool {
 	if m := templateModifierRe.FindStringSubmatch(line); m != nil {
-		c.TemplateModifiers = append(c.TemplateModifiers, newModifier(m, "local"))
+		c.addModifier(line, newModifier(m, "local"), true)
 	} else if m := localModifierRe.FindStringSubmatch(line); m != nil {
-		c.Modifiers = append(c.Modifiers, newModifier(m, "local"))
+		c.addModifier(line, newModifier(m, "local"), false)
 	} else if m := globalModifierRe.FindStringSubmatch(line); m != nil {
-		c.Modifiers = append(c.Modifiers, newModifier(m, "global"))
+		c.addModifier(line, newModifier(m, "global"), false)
 	} else {
 		return false
 	}

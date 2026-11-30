@@ -3,16 +3,13 @@ package app
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
 	"math"
 	"strings"
 	"time"
-
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/basicfont"
-	"golang.org/x/image/math/fixed"
 
 	"github.com/MorenoLand/GScript.Suite2/assets"
 	"github.com/MorenoLand/GScript.Suite2/particle"
@@ -24,7 +21,6 @@ type particleAnimation struct {
 }
 
 var particleAnimations = map[string]*particleAnimation{}
-var particleTexts = map[string]*image.RGBA{}
 
 // particleGif decodes an animated particle image, turning its dark pixels into transparency.
 func particleGif(data []byte) *particleAnimation {
@@ -121,20 +117,6 @@ func particleImage(name string) image.Image {
 	return nil
 }
 
-func particleText(text string) *image.RGBA {
-	if img := particleTexts[text]; img != nil {
-		return img
-	}
-	face := basicfont.Face7x13
-	img := image.NewRGBA(image.Rect(0, 0, max(1, font.MeasureString(face, text).Ceil()), face.Height))
-	(&font.Drawer{Dst: img, Src: image.White, Face: face, Dot: fixed.P(0, face.Ascent)}).DrawString(text)
-	if len(particleTexts) > 128 {
-		clear(particleTexts)
-	}
-	particleTexts[text] = img
-	return img
-}
-
 func insidePolygon(points []float64, x, y float64) (inside bool) {
 	for i, j := 0, len(points)/2-1; i < len(points)/2; j, i = i, i+1 {
 		ax, ay, bx, by := points[i*2]*16, points[i*2+1]*16, points[j*2]*16, points[j*2+1]*16
@@ -227,18 +209,44 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 		var sample func(u, v float64) color.RGBA
 		var tex *image.RGBA
 		solid := color.RGBA{uint8(255 * red), uint8(255 * green), uint8(255 * blue), 255}
-		if source := particleImage(pt.Image); source != nil {
+		shadowed := false
+		// place pivots a picture of the given box on its centre, or on the particle's own centre.
+		place := func(left, top, width, height, centerX, centerY float64) {
+			if pt.OwnCenter {
+				centerX, centerY = pt.Center[0], pt.Center[1]
+			}
+			x0, y0 = left-centerX, top-centerY
+			x1, y1, angle = x0+width, y0+height, pt.CurRotation
+			cx, cy = cx+centerX*view, cy+centerY*view
+		}
+		if pt.Ani != "" {
+			frame, key := particleGani(pt.Ani, pt.Dir, pt.Age)
+			if frame.image == nil {
+				return
+			}
+			place(float64(frame.box.Min.X), float64(frame.box.Min.Y), float64(frame.image.Rect.Dx()), float64(frame.image.Rect.Dy()), 24, 24)
+			tex = particleTinted(frame.image, key, red, green, blue, 1)
+		} else if source := particleImage(pt.Image); source != nil {
+			name := pt.Image
+			if cut, ok := source.(interface {
+				SubImage(image.Rectangle) image.Image
+			}); ok && pt.Part[2] > 0 && pt.Part[3] > 0 {
+				whole := source.Bounds()
+				area := image.Rect(pt.Part[0], pt.Part[1], pt.Part[0]+pt.Part[2], pt.Part[1]+pt.Part[3]).Add(whole.Min).Intersect(whole)
+				if area.Empty() {
+					return
+				}
+				source, name = cut.SubImage(area), fmt.Sprintf("%s|%v", name, area)
+			}
 			b := source.Bounds()
-			x1, y1 = float64(b.Dx())/2, float64(b.Dy())/2
-			x0, y0, angle = -x1, -y1, pt.CurRotation
-			cx, cy = cx+x1*view, cy+y1*view
+			place(0, 0, float64(b.Dx()), float64(b.Dy()), float64(b.Dx())/2, float64(b.Dy())/2)
 			if strings.HasSuffix(strings.ToLower(pt.Image), ".gif") {
 				sample = func(u, v float64) color.RGBA {
 					c := color.RGBAModel.Convert(source.At(b.Min.X+int(u-x0), b.Min.Y+int(v-y0))).(color.RGBA)
 					return color.RGBA{uint8(float64(c.R) * red), uint8(float64(c.G) * green), uint8(float64(c.B) * blue), c.A}
 				}
 			} else {
-				tex = particleTinted(source, pt.Image, red, green, blue, 1)
+				tex = particleTinted(source, name, red, green, blue, 1)
 			}
 		} else if len(pt.Polygon) >= 6 {
 			for i := 0; i+1 < len(pt.Polygon); i += 2 {
@@ -251,11 +259,46 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 				return color.RGBA{}
 			}
 		} else if pt.Text != "" {
-			mask := particleText(pt.Text)
-			x1, y1 = float64(mask.Rect.Dx()), float64(mask.Rect.Dy())
+			mask := particleText(pt.Template)
+			width, height := float64(mask.Rect.Dx()), float64(mask.Rect.Dy())
+			partX, partY, partW, partH := float64(pt.Part[0]), float64(pt.Part[1]), float64(pt.Part[2]), float64(pt.Part[3])
+			textX, textY, pivotX, pivotY, boxed := 0.0, 0.0, 0.0, 0.0, partW > 0 && partH > 0
+			switch {
+			case pt.OwnCenter:
+				pivotX, pivotY = pt.Center[0], pt.Center[1]
+				textX, textY = -pivotX, -pivotY
+			case strings.Contains(pt.Style, "c"):
+				textX = -width / 2
+				if boxed {
+					pivotX, pivotY, textY = partW/2, partH/2, -height/2
+				}
+			case strings.Contains(pt.Style, "r"):
+				textX = -width
+				if boxed {
+					pivotX = partW
+				}
+			}
+			cx, cy = cx+(pivotX-partX)*view, cy+(pivotY-partY)*view
+			shiftX, shiftY, tint := 1.0, 1.0, [4]float64{0, 0, 0, 1}
+			if pt.CustomShadow {
+				shiftX, shiftY, tint = pt.Shift[0], pt.Shift[1], pt.Tint
+			}
+			if !pt.Shadow {
+				shiftX, shiftY = 0, 0
+			}
+			shadowed = pt.Shadow
+			x0, y0, x1, y1 = textX+min(0, shiftX), textY+min(0, shiftY), textX+width+max(0, shiftX), textY+height+max(0, shiftY)
+			coverage := func(u, v float64) float64 {
+				return float64(mask.RGBAAt(int(math.Floor(u)), int(math.Floor(v))).A)
+			}
 			sample = func(u, v float64) color.RGBA {
-				a := float64(mask.RGBAAt(int(u), int(v)).A)
-				return color.RGBA{uint8(a * red), uint8(a * green), uint8(a * blue), uint8(a)}
+				u, v = u-textX, v-textY
+				a := coverage(u, v)
+				r, g, b, under := a*red, a*green, a*blue, 0.0
+				if shadowed {
+					under = coverage(u-shiftX, v-shiftY) * clamp01(tint[3]) * (1 - a/255)
+				}
+				return color.RGBA{uint8(r + under*clamp01(tint[0])), uint8(g + under*clamp01(tint[1])), uint8(b + under*clamp01(tint[2])), uint8(a + under)}
 			}
 		} else {
 			return
@@ -268,11 +311,11 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 			left, top, right, bottom = min(left, px), min(top, py), max(right, px), max(bottom, py)
 		}
 		scale := uint32(math.Round(alpha * 255))
-		additive := (pt.Mode > 0 && pt.Mode < 1) || pt.Mode == 3 || (pt.Mode == 0 && pt.CurAlpha > 0)
+		additive := !shadowed && ((pt.Mode > 0 && pt.Mode < 1) || pt.Mode == 3 || (pt.Mode == 0 && pt.CurAlpha > 0))
 		ux, uy, vx, vy := cosA/zx, sinA/zx, -sinA/zy, cosA/zy
 		first, last := max(0, int(math.Floor(left))), min(w, int(math.Ceil(right)))
 		from, to := max(0, int(math.Floor(top))), min(h, int(math.Ceil(bottom)))
-		if additive && tex != nil && angle == 0 {
+		if additive && tex != nil && angle == 0 && x0 == -x1 && y0 == -y1 {
 			columns = addParticleSprite(img, particleTexels(tex, scale), tex.Rect.Size(), cx, cy, zx, zy, image.Rect(first, from, last, to), columns)
 			return
 		}

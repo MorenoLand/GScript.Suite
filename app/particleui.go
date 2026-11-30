@@ -18,6 +18,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
+	"github.com/MorenoLand/GScript.Suite2/audio"
 	"github.com/MorenoLand/GScript.Suite2/particle"
 	"github.com/MorenoLand/GScript.Suite2/script"
 	"github.com/MorenoLand/GScript.Suite2/ui"
@@ -534,6 +535,11 @@ func (a *App) drawParticleView(c *ui.Context, r image.Rectangle, p *particleTool
 		dt = 0
 	}
 	p.system.Update(min(dt, 1.0/30))
+	sounds := p.system.Sounds()
+	slices.Sort(sounds)
+	for _, name := range slices.Compact(sounds) {
+		audio.Play(name)
+	}
 	if p.zoom <= 0 {
 		p.zoom = 1
 	}
