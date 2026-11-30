@@ -17,8 +17,8 @@ func RenderImage(a *Animation, frame, dir, zoom int) *image.RGBA {
 	return img
 }
 
-// RenderFrame is RenderImage that also returns the animation-space box the image covers.
-func RenderFrame(a *Animation, frame, dir, zoom int) (*image.RGBA, image.Rectangle) {
+// RenderFrame is RenderImage that also returns the animation-space box the image covers, omitting pieces whose sprite type is in skip.
+func RenderFrame(a *Animation, frame, dir, zoom int, skip ...map[string]bool) (*image.RGBA, image.Rectangle) {
 	if a == nil || len(a.Frames) == 0 {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1)), image.Rectangle{}
 	}
@@ -113,7 +113,7 @@ func RenderFrame(a *Animation, frame, dir, zoom int) (*image.RGBA, image.Rectang
 	}
 	for _, p := range a.Frames[frame].Dirs[dir] {
 		sp := a.ResolvePiece(p)
-		if sp == nil {
+		if sp == nil || len(skip) > 0 && skip[0][sp.Type] {
 			continue
 		}
 		img := a.ImageFor(sp)

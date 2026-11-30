@@ -84,7 +84,7 @@ func mcpTilesPerRow(ed *level.Editor) int {
 	if ed == nil || ed.Tileset == nil {
 		return levelfmt.TilesPerRow
 	}
-	return max(1, ed.Tileset.Bounds().Dx()/16)
+	return ed.TileColumns()
 }
 
 func mcpGraalID(tile, columns int) int {

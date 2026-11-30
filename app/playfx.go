@@ -101,16 +101,16 @@ func (a *App) updatePlayEffects(ed *level.Editor, dt float64) {
 	a.playLeaps = leaps
 }
 
-func drawPlaySprite(c *ui.Context, r image.Rectangle, ed *level.Editor, src image.Rectangle, wx, wy float64, zoom int) {
+func drawPlaySprite(c *ui.Context, r image.Rectangle, ed *level.Editor, src image.Rectangle, wx, wy, zoom float64) {
 	img, err := assets.Image("images/sprites.png")
 	if err != nil {
 		return
 	}
-	at := image.Pt(r.Min.X+ed.PanX+int(wx*float64(zoom)), r.Min.Y+ed.PanY+int(wy*float64(zoom)))
-	ui.DrawSubImage(c.Ops(), img, src, image.Rectangle{Min: at, Max: at.Add(src.Size().Mul(zoom))}, true)
+	at := image.Pt(r.Min.X+ed.PanX+int(wx*zoom), r.Min.Y+ed.PanY+int(wy*zoom))
+	ui.DrawSubImage(c.Ops(), img, src, level.ScaledRect(image.Rectangle{Max: src.Size()}, zoom).Add(at), true)
 }
 
-func drawPlayLiftSprite(c *ui.Context, r image.Rectangle, ed *level.Editor, typ string, wx, wy float64, zoom int) {
+func drawPlayLiftSprite(c *ui.Context, r image.Rectangle, ed *level.Editor, typ string, wx, wy, zoom float64) {
 	if at, ok := playLiftCrops[typ]; ok {
 		drawPlaySprite(c, r, ed, image.Rectangle{Min: at, Max: at.Add(image.Pt(32, 32))}, wx, wy, zoom)
 	}
@@ -127,7 +127,7 @@ func (a *App) carriedPosition() (float64, float64) {
 	return a.playX + move[0] + (move[2]-move[0])*t, a.playY - 23 + move[1] + (move[3]-move[1])*t
 }
 
-func (a *App) drawPlayEffects(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom int) {
+func (a *App) drawPlayEffects(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom float64) {
 	defer clip.Rect(r).Push(c.Ops()).Pop()
 	for _, t := range a.playThrows {
 		p := math.Min(1, t.age/t.time)
@@ -136,7 +136,7 @@ func (a *App) drawPlayEffects(c *ui.Context, r image.Rectangle, ed *level.Editor
 		drawPlayLiftSprite(c, r, ed, t.typ, x-16, y-math.Sin(p*math.Pi)*28-16, zoom)
 	}
 	for _, l := range a.playLeaps {
-		pivot := f32.Pt(float32(r.Min.X+ed.PanX)+float32(l.x*float64(zoom)), float32(r.Min.Y+ed.PanY)+float32(l.y*float64(zoom)))
+		pivot := f32.Pt(float32(r.Min.X+ed.PanX)+float32(l.x*zoom), float32(r.Min.Y+ed.PanY)+float32(l.y*zoom))
 		func() {
 			defer op.Affine(f32.Affine2D{}.Rotate(pivot, float32(l.rotation))).Push(c.Ops()).Pop()
 			x, y := l.x, l.y

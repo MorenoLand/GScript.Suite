@@ -20,7 +20,7 @@ var schemes = map[string]scheme{
 var roles = map[uint32]int{
 	0x111111: 0, 0x151515: 0, 0x181818: 0, 0x1a1a1a: 0, 0x1c1c1c: 0, 0x1e1e1e: 0,
 	0x1e1e1f: 1, 0x222222: 1, 0x252525: 1, 0x2a2a2a: 1, 0x2b2b2b: 1, 0x2d2d2d: 1,
-	0x0a0a0a: 2, 0x404040: 2, 0x444444: 2,
+	0x0a0a0a: 2, 0x404040: 6, 0x444444: 6,
 	0xc0c0c0: 3, 0xc8c8cc: 3, 0xcccccc: 3, 0xd0d0d0: 3, 0xdddddd: 3, 0xe0e0e0: 3,
 	0x303030: 4, 0x333333: 4, 0x353535: 4, 0x383838: 4, 0x3a3a3a: 4, 0x3a3a3e: 4, 0x3d3d3d: 4, 0x555555: 4,
 	0x666666: 5, 0x888888: 5, 0x999999: 5, 0x9a9a9e: 5, 0xaaaaaa: 5,
@@ -68,12 +68,34 @@ func Scheme(name string) *Palette {
 	if int(s.bg>>16) > 0x80 {
 		p.TextOn, p.ScrollThumb = text, hover
 	}
-	targets := []color.NRGBA{bg, panel, border, text, hover, dim}
+	bevel(&p)
+	retarget(bg, panel, p.Border, text, hover, dim, p.BorderLight)
+	return &p
+}
+
+func retarget(targets ...color.NRGBA) {
 	remap = map[uint32]color.NRGBA{}
 	for v, role := range roles {
 		remap[v] = targets[role]
 	}
-	return &p
+}
+
+// bevel gives a themed palette's controls a lit top-left edge and a shaded bottom-right edge, keeping every result clear of the remapped stock colors.
+func bevel(p *Palette) {
+	solid := func(c color.NRGBA) color.NRGBA {
+		if _, stock := roles[rgbValue(c)]; stock {
+			c.B ^= 1
+		}
+		return c
+	}
+	white, black, shade := rgb(0xffffff), rgb(0), float32(0.6)
+	if p.PanelHeader.G > 0x80 {
+		p.PanelHeader, shade = solid(Mix(p.PanelHeader, black, 0.06)), 0.35
+	}
+	p.BorderLight, p.Border = solid(Mix(p.PanelHeader, white, 0.2)), solid(Mix(p.PanelHeader, black, shade))
+	if p.Accent == p.AccentDark {
+		p.Accent = solid(Mix(p.AccentDark, white, 0.35))
+	}
 }
 
 func rgbValue(c color.NRGBA) uint32 { return uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }

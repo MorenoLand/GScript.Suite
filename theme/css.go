@@ -136,10 +136,9 @@ func CSS(base *Palette, css string) *Palette {
 		return base
 	}
 	p.Name = base.Name
-	targets := []color.NRGBA{p.WindowBg, p.Panel, p.Border, p.Text, p.ChromeHover, p.TextDim}
-	remap = map[uint32]color.NRGBA{}
-	for v, role := range roles {
-		remap[v] = targets[role]
+	if p.Border == p.BorderLight || p.PanelHeader != base.PanelHeader {
+		bevel(&p)
 	}
+	retarget(p.WindowBg, p.Panel, p.Border, p.Text, p.ChromeHover, p.TextDim, p.BorderLight)
 	return &p
 }

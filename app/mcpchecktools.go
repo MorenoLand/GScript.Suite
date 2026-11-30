@@ -159,7 +159,7 @@ func (a *App) mcpCheckLevel(t *mcpTarget) map[string]any {
 	}
 	limit := 4096
 	if ed.Tileset != nil {
-		limit = ed.Tileset.Bounds().Dx() / 16 * (ed.Tileset.Bounds().Dy() / 16)
+		limit = ed.TileColumns() * (ed.Tileset.Bounds().Dy() / 16)
 	}
 	unset, outside, firstUnset, firstOutside, outsideTile := 0, 0, -1, -1, 0
 	for index, layer := range lvl.Layers {
@@ -198,7 +198,7 @@ func (a *App) mcpCheckLevel(t *mcpTarget) map[string]any {
 	seen := map[levelfmt.Object]string{}
 	for _, o := range lvl.Objects {
 		key := o
-		key.ID = ""
+		key.ID, key.Home, key.HomeX, key.HomeY = "", 0, 0, 0
 		if first, ok := seen[key]; ok {
 			report("warning", "duplicate", o.X, o.Y, fmt.Sprintf("Two identical %s objects are on this tile.", o.Type), fmt.Sprintf("Delete one with level_delete_objects (ids %s and %s).", first, o.ID))
 		}

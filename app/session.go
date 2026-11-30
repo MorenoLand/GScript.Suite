@@ -12,14 +12,14 @@ import (
 )
 
 type sessionTab struct {
-	Kind  Kind   `json:"kind"`
-	Title string `json:"title"`
-	Path  string `json:"path,omitempty"`
-	Data  []byte `json:"data,omitempty"`
-	Dirty bool   `json:"dirty,omitempty"`
-	Zoom  int    `json:"zoom,omitempty"`
-	PanX  int    `json:"panX,omitempty"`
-	PanY  int    `json:"panY,omitempty"`
+	Kind  Kind    `json:"kind"`
+	Title string  `json:"title"`
+	Path  string  `json:"path,omitempty"`
+	Data  []byte  `json:"data,omitempty"`
+	Dirty bool    `json:"dirty,omitempty"`
+	Zoom  float64 `json:"zoom,omitempty"`
+	PanX  int     `json:"panX,omitempty"`
+	PanY  int     `json:"panY,omitempty"`
 }
 
 type sessionData struct {
@@ -141,7 +141,7 @@ func (a *App) restoreTab(t sessionTab) bool {
 		if err != nil {
 			return false
 		}
-		e.Path, e.Name, e.Dirty, e.Zoom, e.PanX, e.PanY = t.Path, t.Title, t.Dirty, max(1, t.Zoom), t.PanX, t.PanY
+		e.Path, e.Name, e.Dirty, e.Zoom, e.PanX, e.PanY = t.Path, t.Title, t.Dirty && t.Data != nil, t.Zoom, t.PanX, t.PanY
 		a.openDocument(&Doc{Kind: KindLevel, Title: t.Title, Level: e})
 	case KindGani:
 		if a.openGani(strings.TrimPrefix(t.Title, "*"), t.Data, t.Path) != nil {

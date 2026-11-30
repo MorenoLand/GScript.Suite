@@ -215,7 +215,9 @@ func (c *Context) Button(st *ButtonState, r image.Rectangle, label string, opt B
 	case opt.Kind == ButtonFlat:
 		Fill(c.Gtx.Ops, r, fill)
 	default:
-		if border {
+		if border && pressed {
+			Sunken(c.Gtx.Ops, r, fill, light, dark)
+		} else if border {
 			Raised(c.Gtx.Ops, r, fill, light, dark)
 		} else {
 			Fill(c.Gtx.Ops, r, fill)

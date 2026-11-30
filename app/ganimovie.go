@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gioui.org/io/pointer"
 	"gioui.org/op/clip"
@@ -55,11 +56,37 @@ func movieTokenValue(tok string) string {
 	return v
 }
 
+type movieToken struct{ key, value string }
+
+var (
+	movieTokenLock  sync.Mutex
+	movieTokenCache = map[string][]movieToken{}
+)
+
+// movieTokens parses a movie state once and reuses the result; callers must not modify it.
+func movieTokens(raw string) []movieToken {
+	movieTokenLock.Lock()
+	defer movieTokenLock.Unlock()
+	if tokens, ok := movieTokenCache[raw]; ok {
+		return tokens
+	}
+	split := splitMovieTokens(raw)
+	tokens := make([]movieToken, len(split))
+	for i, tok := range split {
+		tokens[i] = movieToken{movieTokenKey(tok), movieTokenValue(tok)}
+	}
+	if len(movieTokenCache) >= 16384 {
+		clear(movieTokenCache)
+	}
+	movieTokenCache[raw] = tokens
+	return tokens
+}
+
 func movieGet(raw, key string) string {
 	key = strings.ToLower(key)
-	for _, tok := range splitMovieTokens(raw) {
-		if movieTokenKey(tok) == key {
-			return movieTokenValue(tok)
+	for _, tok := range movieTokens(raw) {
+		if tok.key == key {
+			return tok.value
 		}
 	}
 	return ""
@@ -333,13 +360,13 @@ func movieStateAt(it *gani.MovieItem, frame float64) (map[string]string, float64
 	state := map[string]string{"visible": "false"}
 	prev, next := map[string]int{}, map[string]int{}
 	for _, id := range it.MovieFrameIDs() {
-		for _, tok := range splitMovieTokens(it.Frames[id]) {
-			key := movieTokenKey(tok)
+		for _, tok := range movieTokens(it.Frames[id]) {
+			key := tok.key
 			if key == "" {
 				continue
 			}
 			if float64(id) <= frame {
-				state[key], prev[key] = movieTokenValue(tok), id
+				state[key], prev[key] = tok.value, id
 			} else if _, ok := next[key]; !ok {
 				next[key] = id
 			}
@@ -467,6 +494,7 @@ func (a *App) movieDragApply(it *gani.MovieItem, gv *ganiView, pos image.Point, 
 	raw = movieSet(raw, "dir", strconv.Itoa(dir))
 	raw = movieSet(raw, "ani", ani)
 	it.Frames[gv.frame] = raw
+	a.ganiRevision++
 	gv.movieDragLastX = dx
 	gv.movieDragLastY = dy
 }
@@ -512,8 +540,8 @@ func movieSubFrame(it *gani.MovieItem, sub *gani.Animation, frame int) int {
 			}
 			raw := it.Frames[id]
 			hasAni := false
-			for _, tok := range splitMovieTokens(raw) {
-				if movieTokenKey(tok) == "ani" {
+			for _, tok := range movieTokens(raw) {
+				if tok.key == "ani" {
 					hasAni = true
 					break
 				}
@@ -553,7 +581,7 @@ func movieSubFrame(it *gani.MovieItem, sub *gani.Animation, frame int) int {
 
 // drawMovieFallbackActor composes the reference BODY/HEAD/SHADOW sprites when
 // the actor's gani cannot be loaded.
-func (a *App) drawMovieFallbackActor(c *ui.Context, an *gani.Animation, state map[string]string, frame, ox, oy, dir, zoom int) {
+func (a *App) drawMovieFallbackActor(render movieRender, an *gani.Animation, state map[string]string, frame, ox, oy, dir, zoom int) {
 	walkStep := -1
 	if strings.EqualFold(state["ani"], "walk") {
 		walkStep = (frame / 2) % 5
@@ -565,13 +593,13 @@ func (a *App) drawMovieFallbackActor(c *ui.Context, an *gani.Animation, state ma
 		bodies = []int{200 + dir, 260 + dir, 264 + dir}
 	}
 	if sh := a.movieShadowSprite(an); sh != nil {
-		drawMovieStandalone(c, an, sh, ox+4*zoom, oy+34*zoom, dir, zoom)
+		drawMovieStandalone(render, an, sh, ox+4*zoom, oy+34*zoom, dir, zoom)
 	}
 	if body := a.movieSpriteByType(an, "BODY", dir, bodies); body != nil {
-		drawMovieStandalone(c, an, body, ox, oy+16*zoom, dir, zoom)
+		drawMovieStandalone(render, an, body, ox, oy+16*zoom, dir, zoom)
 	}
 	if head := a.movieSpriteByType(an, "HEAD", dir, []int{100 + dir}); head != nil {
-		drawMovieStandalone(c, an, head, ox, oy, dir, zoom)
+		drawMovieStandalone(render, an, head, ox, oy, dir, zoom)
 	}
 }
 
@@ -660,14 +688,16 @@ func (a *App) movieShadowSprite(an *gani.Animation) *gani.Sprite {
 	return nil
 }
 
-func drawMovieStandalone(c *ui.Context, an *gani.Animation, sp *gani.Sprite, x, y, dir, zoom int) {
+type movieRender func(an *gani.Animation, x, y, dir, zoom int)
+
+func drawMovieStandalone(render movieRender, an *gani.Animation, sp *gani.Sprite, x, y, dir, zoom int) {
 	if sp == nil || an.ImageFor(sp) == nil {
 		return
 	}
 	dir = clamp(dir, 0, 3)
 	tmp := &gani.Animation{Sprites: an.Sprites, Frames: []gani.Frame{{}}}
 	tmp.Frames[0].Dirs[dir] = []gani.Piece{{SpriteIndex: sp.Index}}
-	gani.RenderAt(c, x, y, tmp, 0, dir, zoom, nil)
+	render(tmp, x, y, dir, zoom)
 }
 
 // movieItemBounds returns the screen-space hit rectangle used by movie item picking.
@@ -738,19 +768,19 @@ func movieSubDir(sub *gani.Animation, dir int) int {
 
 // drawMovieTextItem paints a movie TEXT key with wrapping, alignment,
 // shading, underline and strikeout at the given view zoom.
-func (a *App) drawMovieTextItem(c *ui.Context, state map[string]string, ox, oy, viewZoom int) {
+func (a *App) drawMovieTextItem(c *ui.Context, state map[string]string, ox, oy, viewZoom int, scale float64) {
 	text := state["text"]
 	if text == "" {
 		return
 	}
-	px := int(movieTextSize(state, viewZoom))
+	px := max(1, int(float64(movieTextSize(state, viewZoom))*scale))
 	size := c.Gtx.Metric.PxToSp(px)
 	family := movieFontFamily(state["font"], c.Metrics.FontName)
 	centered := movieBoolFromState(state, "centered", false)
 	right := movieBoolFromState(state, "rightaligned", false)
 	lines := []string{text}
 	if movieBoolFromState(state, "wordwrap", true) {
-		lines = c.Fonts.Wrap(c.Gtx, text, size, family, max(1, 240*viewZoom))
+		lines = c.Fonts.Wrap(c.Gtx, text, size, family, max(1, int(240*float64(viewZoom)*scale)))
 	}
 	lineH := int(float64(px) * 1.15)
 	firstY := oy - (len(lines)-1)*lineH/2
@@ -930,7 +960,7 @@ func (a *App) renderMovie(c *ui.Context, r image.Rectangle, an *gani.Animation, 
 func (a *App) drawMovieItem(c *ui.Context, an *gani.Animation, gv *ganiView, it *gani.MovieItem, state map[string]string, current, ox, oy, zoom int) {
 	switch strings.ToUpper(it.Kind) {
 	case "TEXT":
-		a.drawMovieTextItem(c, state, ox, oy, zoom)
+		a.drawMovieTextItem(c, state, ox, oy, zoom, 1)
 	case "SPRITE":
 		idx, _ := strconv.Atoi(state["sprite #"])
 		sp := an.Sprites[idx]
@@ -960,14 +990,14 @@ func (a *App) drawMovieItem(c *ui.Context, an *gani.Animation, gv *ganiView, it 
 		dir = clamp(dir, 0, 3)
 		sub := a.movieAni(name)
 		if sub == nil {
-			a.drawMovieFallbackActor(c, an, state, current, ox, oy, dir, zoom)
+			a.drawMovieFallbackActor(func(t *gani.Animation, x, y, dir, zoom int) { gani.RenderAt(c, x, y, t, 0, dir, float64(zoom), nil) }, an, state, current, ox, oy, dir, zoom)
 		} else {
 			frame := movieSubFrame(it, sub, current)
 			if gv != nil && gv.playing {
 				a.playMovieSubSounds(sub, name, frame, it.ID, gv)
 			}
 			restore := applyMovieDefaults(sub, state)
-			gani.RenderAt(c, ox, oy, sub, frame, movieSubDir(sub, dir), zoom, map[string]bool{"ATTR1": true, "ATTR2": true, "ATTR3": true, "HORSE": true})
+			gani.RenderAt(c, ox, oy, sub, frame, movieSubDir(sub, dir), float64(zoom), map[string]bool{"ATTR1": true, "ATTR2": true, "ATTR3": true, "HORSE": true})
 			restore()
 		}
 		if label := firstNonEmpty(state["name"], it.Name); label != "" && gv != nil && movieNamedAni.MatchString(strings.ToLower(name)) {

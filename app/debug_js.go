@@ -73,9 +73,9 @@ func init() {
 			"playX": a.playX, "playY": a.playY,
 			"signOpen": a.playSignOpen, "chatOpen": a.playChatOpen,
 			"carrying": a.playCarrying, "noclip": a.playNoclip,
-			"signLock": a.playSignLock, "signLines": len(a.playSignLines), "dir": a.playDir,
-			"touchTimer": a.playTouchTimer, "touchCount": a.playTouchCount, "touchBlocked": a.playTouchBlocked,
-			"kbScroll": a.settingsKBScroll.Offset, "aboutOff": a.aboutScroll.Offset, "frameMs": a.frameMs, "gscroll": a.ganiScrollDebug, "gscroll2": a.ganiScrollDebug2,
+			"signLines": len(a.playSignLines), "dir": a.playDir,
+			"touchTimer": a.playTouchTimer,
+			"kbScroll":   a.settingsKBScroll.Offset, "aboutOff": a.aboutScroll.Offset, "frameMs": a.frameMs, "gscroll": a.ganiScrollDebug, "gscroll2": a.ganiScrollDebug2,
 			"confirm": a.showConfirm, "frameNo": a.frameNo,
 		}
 		if a.active >= 0 && a.active < len(a.docs) {

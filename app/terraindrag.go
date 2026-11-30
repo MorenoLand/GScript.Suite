@@ -29,7 +29,7 @@ func terrainControlAt(ed *level.Editor, at image.Point) (int, int, bool) {
 	if g == nil {
 		return 0, 0, false
 	}
-	z := float64(max(1, ed.Zoom))
+	z := ed.Scale()
 	worldX, projected := float64(at.X-ed.PanX)/z/16, float64(at.Y-ed.PanY)/z/16
 	maxX, maxY := g.Width*64, g.Height*64
 	worldY := projected
@@ -62,7 +62,7 @@ func (a *App) terrainInput(ed *level.Editor, info ui.ClickInfo) {
 		return
 	}
 	if info.Dragging || info.Panning || info.Released || info.PanReleased {
-		height := d.startHeight + float64(d.startY-info.Position.Y)/float64(16*max(1, ed.Zoom))
+		height := d.startHeight + float64(d.startY-info.Position.Y)/(16*ed.Scale())
 		if d.floored {
 			height = math.Floor(height + 0.0001)
 		}
@@ -83,18 +83,18 @@ func (a *App) drawTerrainControls(c *ui.Context, canvas image.Rectangle, ed *lev
 		return
 	}
 	defer clip.Rect(canvas).Push(c.Ops()).Pop()
-	z := max(1, ed.Zoom)
+	cell := level.Scaled(16, ed.Scale())
 	radius := c.Gtx.Metric.Dp(unit.Dp(4))
 	yellow := color.NRGBA{R: 0xff, G: 0xd4, A: 0xff}
 	for x := 0; x <= g.Width*64; x += 8 {
-		px := canvas.Min.X + ed.PanX + x*16*z
-		if px < canvas.Min.X-32*z || px > canvas.Max.X+32*z {
+		px := canvas.Min.X + ed.PanX + x*cell
+		if px < canvas.Min.X-2*cell || px > canvas.Max.X+2*cell {
 			continue
 		}
 		for y := 0; y <= g.Height*64; y += 8 {
 			height := g.Sample(x, y)
-			py := canvas.Min.Y + ed.PanY + int(math.Round((float64(y)-math.Max(0, height))*float64(16*z)))
-			if py < canvas.Min.Y-32*z || py > canvas.Max.Y+32*z {
+			py := canvas.Min.Y + ed.PanY + int(math.Round((float64(y)-math.Max(0, height))*float64(cell)))
+			if py < canvas.Min.Y-2*cell || py > canvas.Max.Y+2*cell {
 				continue
 			}
 			fill := yellow

@@ -456,16 +456,35 @@ func (g *GMap) sample(x, y int) float64 {
 
 // MemberHeight returns the interpolated height at pixel coordinates inside a member level.
 func (g *GMap) MemberHeight(levelX, levelY, px, py int) float64 {
+	return g.SurfaceHeight(float64(levelX*64)+float64(px)/16, float64(levelY*64)+float64(py)/16)
+}
+
+// SurfaceHeight returns the interpolated height at map tile coordinates.
+func (g *GMap) SurfaceHeight(x, y float64) float64 {
 	if len(g.levels) == 0 {
 		return 0
 	}
-	x := max(0, min(float64(g.Width*64), float64(levelX*64)+float64(px)/16))
-	y := max(0, min(float64(g.Height*64), float64(levelY*64)+float64(py)/16))
+	x, y = max(0, min(float64(g.Width*64), x)), max(0, min(float64(g.Height*64), y))
 	x0, y0 := int(x), int(y)
 	tx, ty := x-float64(x0), y-float64(y0)
 	top := g.sample(x0, y0) + (g.sample(x0+1, y0)-g.sample(x0, y0))*tx
 	bottom := g.sample(x0, y0+1) + (g.sample(x0+1, y0+1)-g.sample(x0, y0+1))*tx
 	return top + (bottom-top)*ty
+}
+
+// RowAt returns the map row drawn at the projected row of column x.
+func (g *GMap) RowAt(x, projected float64) float64 {
+	low, high := g.Extents()
+	for row := max(0, math.Floor(projected-high-2)); row < min(float64(g.Height*64), math.Ceil(projected-low+2)); row++ {
+		top, bottom := row-g.SurfaceHeight(x, row), row+1-g.SurfaceHeight(x, row+1)
+		if projected <= bottom && top < projected {
+			if math.Abs(bottom-top) < 0.0001 {
+				return row
+			}
+			return row + (projected-top)/(bottom-top)
+		}
+	}
+	return projected
 }
 
 // SaveText serialises the map, preserving the source lines and replacing the terrain sections.

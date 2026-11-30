@@ -192,14 +192,14 @@ func (a *App) handleLevelKey(ke key.Event) bool {
 var playTileColors = map[int]uint32{0: 0xa0a0a0, 22: 0xff0000, 20: 0xff8c00, 21: 0xb4ff00, 2: 0xff00c8, 3: 0x00b4ff, 4: 0x00dcdc, 5: 0x00b4b4, 6: 0x00a03c, 7: 0xc85000, 8: 0x50a0ff, 9: 0x0050b4, 10: 0x0050b4, 11: 0x0064dc, 12: 0xff5000}
 
 // drawPlayDebug draws the collision overlay and mouse tile and returns the text they add to the debug line.
-func (a *App) drawPlayDebug(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom int) (extra string) {
-	info, reg := a.area("playDebugMouse").Update(c.Gtx, r, pointer.CursorDefault)
-	reg()
+func (a *App) drawPlayDebug(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom float64) (extra string) {
+	pass := pointer.PassOp{}.Push(c.Ops())
+	info, _ := a.area("playDebugMouse").Update(c.Gtx, r, pointer.CursorDefault)
+	pass.Pop()
 	defer clip.Rect(r).Push(c.Ops()).Pop()
 	origin := r.Min.Add(image.Pt(ed.PanX, ed.PanY))
 	at := func(x0, y0, x1, y1 float64) image.Rectangle {
-		z := float64(zoom)
-		return image.Rect(int(x0*z), int(y0*z), int(x1*z), int(y1*z)).Add(origin)
+		return image.Rect(int(x0*zoom), int(y0*zoom), int(x1*zoom), int(y1*zoom)).Add(origin)
 	}
 	box := func(rect image.Rectangle, rgb uint32, fill, line uint8) {
 		col := rgbColor(rgb)
@@ -209,9 +209,10 @@ func (a *App) drawPlayDebug(c *ui.Context, r image.Rectangle, ed *level.Editor, 
 		ui.Stroke(c.Ops(), rect, 1, col)
 	}
 	if a.playColDebug {
-		x0, y0 := max(0, -ed.PanX/(16*zoom)-1), max(0, -ed.PanY/(16*zoom)-1)
-		for ty := y0; ty <= min(ed.Level.Height-1, y0+r.Dy()/(16*zoom)+3); ty++ {
-			for tx := x0; tx <= min(ed.Level.Width-1, x0+r.Dx()/(16*zoom)+3); tx++ {
+		step := level.Scaled(16, zoom)
+		x0, y0 := max(0, -ed.PanX/step-1), max(0, -ed.PanY/step-1)
+		for ty := y0; ty <= min(ed.Level.Height-1, y0+r.Dy()/step+3); ty++ {
+			for tx := x0; tx <= min(ed.Level.Width-1, x0+r.Dx()/step+3); tx++ {
 				has := false
 				for li := range ed.Level.Layers {
 					has = has || ed.Level.GetTile(li, tx, ty) >= 0
@@ -232,6 +233,7 @@ func (a *App) drawPlayDebug(c *ui.Context, r image.Rectangle, ed *level.Editor, 
 			}
 		}
 		for _, o := range ed.Level.Objects {
+			o = ed.Placed(o)
 			ox, oy := o.X*16, o.Y*16
 			solid := func(x, y, w, h float64) { box(at(x, y, x+w, y+h), 0xa000ff, 51, 230) }
 			switch o.Type {

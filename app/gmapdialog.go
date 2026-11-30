@@ -195,8 +195,7 @@ func (a *App) drawGmapDialog(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			fill = color.NRGBA{R: 0x4a, G: 0x4a, B: 0x4a, A: 0xff}
 		}
-		ui.Fill(c.Ops(), rect, fill)
-		ui.Stroke(c.Ops(), rect, 1, color.NRGBA{R: 0x0a, G: 0x0a, B: 0x0a, A: 0xff})
+		ui.Bevel(c.Ops(), rect, fill, fill, info.Pressed && info.Hover)
 		c.TextMid(rect, text, 12, color.NRGBA{R: 0xdd, G: 0xdd, B: 0xdd, A: 0xff}, ui.AlignCenter)
 		reg()
 		return info.Clicked

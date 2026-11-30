@@ -206,7 +206,7 @@ func (e *Editor) memberTerrain(g *levelfmt.GMap, memberX, memberY int) *terrainM
 	return m
 }
 
-func drawTerrain(c *ui.Context, r image.Rectangle, ed *Editor, g *levelfmt.GMap, z int, smooth bool) {
+func drawTerrain(c *ui.Context, r image.Rectangle, ed *Editor, g *levelfmt.GMap, z float64, smooth bool) {
 	if ed.Tileset == nil || len(ed.Level.Layers) == 0 || !ed.Visible[0] {
 		return
 	}
@@ -215,14 +215,13 @@ func drawTerrain(c *ui.Context, r image.Rectangle, ed *Editor, g *levelfmt.GMap,
 	size := MemberSize * 16
 	for my := range g.Height {
 		for mx := range g.Width {
-			origin := r.Min.Add(image.Pt(ed.PanX+mx*size*z, ed.PanY+my*size*z))
-			if !image.Rect(origin.X, origin.Y-reach*z, origin.X+size*z, origin.Y+(size+reach)*z).Overlaps(r) {
+			origin := r.Min.Add(image.Pt(ed.PanX+mx*Scaled(size, z), ed.PanY+my*Scaled(size, z)))
+			if !ScaledRect(image.Rect(0, -reach, size, size+reach), z).Add(origin).Overlaps(r) {
 				continue
 			}
 			m := ed.memberTerrain(g, mx, my)
-			at := origin.Sub(image.Pt(0, m.top*z))
 			bounds := image.Rectangle{Max: m.op.Size()}
-			ui.DrawImageOp(c.Ops(), m.op, bounds, image.Rectangle{Min: at, Max: at.Add(bounds.Max.Mul(z))}, !smooth)
+			ui.DrawImageOp(c.Ops(), m.op, bounds, ScaledRect(bounds.Sub(image.Pt(0, m.top)), z).Add(origin), !smooth)
 		}
 	}
 }

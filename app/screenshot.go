@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"path/filepath"
 	"runtime"
@@ -32,28 +33,39 @@ func (a *App) exportScreenshot() {
 }
 
 func (a *App) screenshotImage(c *ui.Context, ed *level.Editor) (*image.RGBA, error) {
-	size := image.Pt(ed.Level.Width*16, ed.Level.Height*16)
-	w, err := headless.NewWindow(size.X, size.Y)
+	full := image.Rect(0, 0, ed.Level.Width*16, ed.Level.Height*16)
+	view := image.Rect(0, 0, min(full.Dx(), 4096), min(full.Dy(), 4096))
+	w, err := headless.NewWindow(view.Dx(), view.Dy())
 	if err != nil {
 		return nil, err
 	}
 	defer w.Release()
 	sub := *c
 	sub.Gtx = c.Gtx.Disabled()
-	sub.Gtx.Ops = new(op.Ops)
-	full := image.Rectangle{Max: size}
-	ui.Fill(sub.Ops(), full, color.NRGBA{A: 255})
-	ui.DrawImageOp(sub.Ops(), ed.BitmapOp(), ed.Bitmap().Bounds(), full, true)
 	o := a.shot
 	opt := level.RenderOptions{ShowNPCs: o.npcs, HideCharacters: !o.chars, ShowSigns: o.signs, ShowLinks: o.links, HideChests: !o.chests, ShowPlaceholders: a.showPlaceholders, NickSize: a.nickFontSize, ChatSize: a.chatFontSize}
-	for _, object := range ed.Level.Objects {
-		level.DrawObject(&sub, image.Pt(int(object.X*16), int(object.Y*16)+ed.TerrainOffset(int(object.X), int(object.Y))), object, 1, opt)
+	img, part := image.NewRGBA(full), image.NewRGBA(view)
+	for y := 0; y < full.Dy(); y += view.Dy() {
+		for x := 0; x < full.Dx(); x += view.Dx() {
+			sub.Gtx.Ops = new(op.Ops)
+			ui.Fill(sub.Ops(), view, color.NRGBA{A: 255})
+			ed.DrawTiles(sub.Ops(), view, image.Pt(-x, -y), 1, true)
+			shift := op.Offset(image.Pt(-x, -y)).Push(sub.Ops())
+			for _, object := range ed.Level.Objects {
+				at := ed.Placed(object)
+				level.DrawObject(&sub, image.Pt(int(at.X*16), int(at.Y*16)+ed.TerrainOffset(int(at.X), int(at.Y))), object, 1, opt)
+			}
+			shift.Pop()
+			if err := w.Frame(sub.Ops()); err != nil {
+				return nil, err
+			}
+			if err := w.Screenshot(part); err != nil {
+				return nil, err
+			}
+			draw.Draw(img, view.Add(image.Pt(x, y)), part, image.Point{}, draw.Src)
+		}
 	}
-	img := image.NewRGBA(full)
-	if err := w.Frame(sub.Ops()); err != nil {
-		return nil, err
-	}
-	return img, w.Screenshot(img)
+	return img, nil
 }
 
 func (a *App) saveScreenshot(c *ui.Context) {
@@ -124,8 +136,7 @@ func (a *App) drawScreenshotDialog(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			bg = color.NRGBA{R: 0xe5, G: 0xe5, B: 0xe5, A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, color.NRGBA{R: 0x76, G: 0x76, B: 0x76, A: 255})
+		ui.Bevel(c.Ops(), br, bg, color.NRGBA{R: 0x76, G: 0x76, B: 0x76, A: 255}, info.Pressed && info.Hover)
 		c.TextMid(br, label, 12, color.NRGBA{A: 255}, ui.AlignCenter)
 		return info.Clicked
 	}

@@ -774,7 +774,7 @@ func FrameBounds(a *Animation, frame, dir int) image.Rectangle {
 }
 
 // RenderAtColored is RenderAt with body palette recolouring (player colours).
-func RenderAtColored(c *ui.Context, x, y int, a *Animation, frame, dir, zoom int, skip map[string]bool, cols *[5]color.NRGBA) {
+func RenderAtColored(c *ui.Context, x, y int, a *Animation, frame, dir int, zoom float64, skip map[string]bool, cols *[5]color.NRGBA) {
 	if a == nil || len(a.Frames) == 0 {
 		return
 	}
@@ -785,7 +785,7 @@ func RenderAtColored(c *ui.Context, x, y int, a *Animation, frame, dir, zoom int
 		dir = 2
 	}
 	z := zoom
-	if z < 1 {
+	if z <= 0 {
 		z = 1
 	}
 	for _, p := range a.Frames[frame].Dirs[dir] {
@@ -865,7 +865,7 @@ func Render(c *ui.Context, r image.Rectangle, a *Animation, frame, dir, zoom int
 
 // RenderAt draws a frame with the animation canvas anchored at (x, y), matching
 // the reference player renderer rather than centring the frame bounds.
-func RenderAt(c *ui.Context, x, y int, a *Animation, frame, dir, zoom int, skip map[string]bool) {
+func RenderAt(c *ui.Context, x, y int, a *Animation, frame, dir int, zoom float64, skip map[string]bool) {
 	if a == nil || len(a.Frames) == 0 {
 		return
 	}
@@ -876,7 +876,7 @@ func RenderAt(c *ui.Context, x, y int, a *Animation, frame, dir, zoom int, skip 
 		dir = 2
 	}
 	z := zoom
-	if z < 1 {
+	if z <= 0 {
 		z = 1
 	}
 	for _, p := range a.Frames[frame].Dirs[dir] {
@@ -933,11 +933,11 @@ func render(c *ui.Context, r image.Rectangle, a *Animation, frame, dir, zoom int
 		if sp == nil || skip[sp.Type] {
 			continue
 		}
-		a.drawSprite(c, sp, p.XOffset, p.YOffset, z, cx, cy, nil)
+		a.drawSprite(c, sp, p.XOffset, p.YOffset, float64(z), cx, cy, nil)
 	}
 }
 
-func (a *Animation) drawSprite(c *ui.Context, sp *Sprite, ox, oy, z, cx, cy int, cols *[5]color.NRGBA) {
+func (a *Animation) drawSprite(c *ui.Context, sp *Sprite, ox, oy int, z float64, cx, cy int, cols *[5]color.NRGBA) {
 	img := a.ImageFor(sp)
 	if img == nil {
 		return
@@ -962,12 +962,13 @@ func (a *Animation) drawSprite(c *ui.Context, sp *Sprite, ox, oy, z, cx, cy int,
 	if h < 1 {
 		h = 1
 	}
-	baseW := int(float64(sp.Width) * zoom * float64(z))
-	baseH := int(float64(sp.Height) * zoom * float64(z))
-	sx := cx + ox*z + (baseW-w*z)/2
-	sy := cy + oy*z + (baseH-h*z)/2
+	scaled := func(v int) int { return int(math.Round(float64(v) * z)) }
+	baseW := int(float64(sp.Width) * zoom * z)
+	baseH := int(float64(sp.Height) * zoom * z)
+	sx := cx + scaled(ox) + (baseW-scaled(w))/2
+	sy := cy + scaled(oy) + (baseH-scaled(h))/2
 	src := image.Rect(sp.Left, sp.Top, sp.Left+sp.Width, sp.Top+sp.Height)
-	dst := image.Rect(sx, sy, sx+w*z, sy+h*z)
+	dst := image.Rect(sx, sy, sx+scaled(w), sy+scaled(h))
 	if sp.Rotation != 0 {
 		center := f32.Pt(float32(sx+dst.Dx()/2), float32(sy+dst.Dy()/2))
 		defer op.Affine(f32.Affine2D{}.Rotate(center, float32(sp.Rotation*math.Pi/180))).Push(c.Ops()).Pop()

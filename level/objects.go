@@ -86,16 +86,34 @@ func bitmapArray(source image.Image) (rects []image.Rectangle) {
 
 var (
 	reShowCharacter = regexp.MustCompile(`(?i)showcharacter\s*(\(\s*\)|;)`)
+	reDrawLayer     = regexp.MustCompile(`(?i)\bdraw(under|over)player\b`)
 	reScriptComment = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/`)
 	reCharAni       = regexp.MustCompile(`(?i)(?:setcharani\s*(?:\(\s*["']([^"']+)["']|([a-z0-9_\-.]+))|this\.ani\s*=\s*["']([^"']+)["'])`)
 	reCharString    = regexp.MustCompile(`(?i)this\.(head|headimg|body|bodyimg|shield|shieldimg|swordimg|nick|nickname|chat)\s*=\s*["']([^"']*)["']`)
 	reCharProp      = regexp.MustCompile(`(?i)setcharprop\s+(#\w+)\s*,\s*([^;]+);`)
 	reCharDir       = regexp.MustCompile(`(?i)this\.dir\s*=\s*(\d+)`)
 	reCharColor     = regexp.MustCompile(`(?i)this\.colors\[(\d)\]\s*=\s*["']([^"']+)["']`)
-	reImgPart       = regexp.MustCompile(`(?i)set(?:img|gif)part\s*\(\s*["']([^"']+)["']\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)`)
+	reImgPart       = regexp.MustCompile(`(?i)\bset(?:img|gif)part\b\s*\(?\s*["']?([^"',;()\r\n]+?)["']?\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)`)
 	characterAnis   = map[string]*gani.Animation{}
 	opaqueCache     = map[image.Image]image.Rectangle{}
+	characterCodes  = map[string]bool{}
+	characters      = map[string]character{}
+	imageParts      = map[string][]string{}
+	depthScripts    = map[string]depthScript{}
 )
+
+// Memo returns the cached result of parsing a script.
+func Memo[V any](cache map[string]V, code string, parse func(string) V) V {
+	v, ok := cache[code]
+	if !ok {
+		if len(cache) >= 65536 {
+			clear(cache)
+		}
+		v = parse(code)
+		cache[code] = v
+	}
+	return v
+}
 
 var characterColors = map[string][3]uint8{
 	"white": {255, 255, 255}, "yellow": {255, 255, 0}, "orange": {255, 173, 107}, "pink": {255, 192, 203}, "red": {255, 0, 0},
@@ -113,7 +131,9 @@ type character struct {
 }
 
 // IsCharacter reports whether an NPC script draws itself as a character.
-func IsCharacter(code string) bool { return reShowCharacter.MatchString(code) }
+func IsCharacter(code string) bool {
+	return Memo(characterCodes, code, reShowCharacter.MatchString)
+}
 
 func characterAnimation(name string) *gani.Animation {
 	if !strings.HasSuffix(strings.ToLower(name), ".gani") {
@@ -133,7 +153,9 @@ func characterAnimation(name string) *gani.Animation {
 	return an
 }
 
-func parseCharacter(code string) (ch character) {
+func parseCharacter(code string) character { return Memo(characters, code, readCharacter) }
+
+func readCharacter(code string) (ch character) {
 	code = reScriptComment.ReplaceAllString(code, "")
 	name, defs := "idle", map[string]string{}
 	if m := reCharAni.FindStringSubmatch(code); m != nil {
@@ -178,6 +200,9 @@ func parseCharacter(code string) (ch character) {
 	if base == nil {
 		return ch
 	}
+	if base.SingleDir {
+		ch.dir = 0
+	}
 	local := *base
 	local.Defaults = map[string]string{}
 	for k, v := range base.Defaults {
@@ -197,15 +222,22 @@ func parseCharacter(code string) (ch character) {
 }
 
 func (ch character) bounds() image.Rectangle {
-	var out image.Rectangle
+	var out, other image.Rectangle
 	if ch.ani != nil && len(ch.ani.Frames) > 0 {
 		for _, p := range ch.ani.Frames[0].Dirs[min(ch.dir, 3)] {
 			sp := ch.ani.ResolvePiece(p)
-			if sp == nil || ch.skip[sp.Type] || sp.Type != "BODY" && sp.Type != "HEAD" && sp.Type != "SHIELD" {
+			if sp == nil || ch.skip[sp.Type] || sp.Type == "SPRITES" {
 				continue
 			}
-			out = out.Union(image.Rect(p.XOffset, p.YOffset, p.XOffset+sp.Width, p.YOffset+sp.Height))
+			if r := image.Rect(p.XOffset, p.YOffset, p.XOffset+sp.Width, p.YOffset+sp.Height); sp.Type == "BODY" || sp.Type == "HEAD" || sp.Type == "SHIELD" {
+				out = out.Union(r)
+			} else {
+				other = other.Union(r)
+			}
 		}
+	}
+	if out.Empty() {
+		out = other
 	}
 	if out.Empty() {
 		return image.Rect(0, 0, 32, 48)
@@ -215,7 +247,7 @@ func (ch character) bounds() image.Rectangle {
 
 // npcImage returns an NPC's image and the source rectangle it shows.
 func npcImage(o levelfmt.Object) (image.Image, string, image.Rectangle) {
-	name, part := o.Image, reImgPart.FindStringSubmatch(o.Code)
+	name, part := o.Image, Memo(imageParts, o.Code, readImagePart)
 	if part != nil {
 		name = part[1]
 	}
@@ -266,6 +298,37 @@ func tiles(v, fallback int) int {
 	return v * 16
 }
 
+type depthScript struct {
+	layer     int
+	character bool
+}
+
+func readDepthScript(code string) depthScript {
+	code = reScriptComment.ReplaceAllString(code, "")
+	script := depthScript{character: reShowCharacter.MatchString(code)}
+	if m := reDrawLayer.FindStringSubmatch(code); m != nil {
+		script.layer = map[string]int{"under": -1, "over": 1}[strings.ToLower(m[1])]
+	}
+	return script
+}
+
+// objectDepth is the key play mode draws NPCs and baddies by: the draw layer first, then the bottom edge in level pixels.
+func objectDepth(o levelfmt.Object) float64 {
+	height, layer := 0, 0
+	if o.Type == levelfmt.ObjBaddy {
+		height = 48
+	} else {
+		script := Memo(depthScripts, o.Code, readDepthScript)
+		if img, _, src := npcImage(o); img != nil {
+			height = src.Dy()
+		} else if script.character {
+			height = 48
+		}
+		layer = script.layer
+	}
+	return float64(layer)*100000*16 + o.Y*16 + float64(height)
+}
+
 // ObjectBounds is an object's visible area in level pixels relative to its position.
 func ObjectBounds(o levelfmt.Object) image.Rectangle {
 	switch o.Type {
@@ -293,10 +356,8 @@ func ObjectBounds(o levelfmt.Object) image.Rectangle {
 }
 
 // DrawObject paints one level object with its position anchored at the screen point at.
-func DrawObject(c *ui.Context, at image.Point, o levelfmt.Object, z int, opt RenderOptions) {
-	box := func(r image.Rectangle) image.Rectangle {
-		return image.Rect(r.Min.X*z, r.Min.Y*z, r.Max.X*z, r.Max.Y*z).Add(at)
-	}
+func DrawObject(c *ui.Context, at image.Point, o levelfmt.Object, z float64, opt RenderOptions) {
+	box := func(r image.Rectangle) image.Rectangle { return ScaledRect(r, z).Add(at) }
 	area := func(col color.NRGBA) {
 		r := box(ObjectBounds(o))
 		ui.Fill(c.Ops(), r, color.NRGBA{R: col.R, G: col.G, B: col.B, A: 51})
@@ -343,7 +404,7 @@ func DrawObject(c *ui.Context, at image.Point, o levelfmt.Object, z int, opt Ren
 	}
 }
 
-func drawCharacter(c *ui.Context, at image.Point, ch character, z int, opt RenderOptions) {
+func drawCharacter(c *ui.Context, at image.Point, ch character, z float64, opt RenderOptions) {
 	if ch.ani == nil {
 		return
 	}
@@ -353,16 +414,16 @@ func drawCharacter(c *ui.Context, at image.Point, ch character, z int, opt Rende
 		gani.RenderAt(c, at.X, at.Y, ch.ani, 0, ch.dir, z, ch.skip)
 	}
 	b := ch.bounds()
-	center := at.X + (b.Min.X+b.Max.X)*z/2
+	center := at.X + Scaled(b.Min.X+b.Max.X, z)/2
 	label := func(text string, size, y int) {
 		if text == "" {
 			return
 		}
-		px := max(size*z, 8)
+		px := max(Scaled(size, z), 8)
 		r := image.Rect(center-600, y, center+600, y+px*2)
 		c.TextFont(r.Add(image.Pt(2, 2)), text, unit.Sp(px), "Tempus Sans ITC", color.NRGBA{R: 20, G: 40, B: 200, A: 255}, ui.AlignCenter)
 		c.TextFont(r, text, unit.Sp(px), "Tempus Sans ITC", color.NRGBA{R: 255, G: 255, B: 255, A: 255}, ui.AlignCenter)
 	}
-	label(ch.chat, opt.ChatSize, at.Y+b.Min.Y*z-16-max(opt.ChatSize*z, 8))
-	label(ch.nick, opt.NickSize, at.Y+b.Max.Y*z-4)
+	label(ch.chat, opt.ChatSize, at.Y+Scaled(b.Min.Y, z)-16-max(Scaled(opt.ChatSize, z), 8))
+	label(ch.nick, opt.NickSize, at.Y+Scaled(b.Max.Y, z)-4)
 }

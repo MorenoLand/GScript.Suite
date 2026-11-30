@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -374,8 +375,7 @@ func (a *App) drawSettings(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			fill = theme.Mix(bg, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.08)
 		}
-		ui.Fill(c.Ops(), rect, fill)
-		ui.Stroke(c.Ops(), rect, 1, c.Th.PanelDark)
+		ui.Bevel(c.Ops(), rect, fill, fill, info.Pressed && info.Hover)
 		c.TextMid(rect, label, 12, fg, ui.AlignCenter)
 		reg()
 		return info.Clicked
@@ -886,7 +886,7 @@ func (a *App) drawOpenDefault(c *ui.Context, window image.Rectangle) {
 					if err := a.openGani(name, data, ""); err == nil {
 						a.showDefaults = false
 					}
-				} else if ed, err := level.LoadData(data, name); err == nil {
+				} else if ed, err := loadBundledLevel(f, data); err == nil {
 					ed.Zoom = 2
 					ed.CenterPending = true
 					a.addLevelTab(ed)
@@ -1045,6 +1045,31 @@ func (a *App) defaultFiles(tab int) []fileChoice {
 	return out
 }
 
+// loadBundledLevel opens a bundled or workspace level, reading a gmap's members from the same folder.
+func loadBundledLevel(file string, data []byte) (*level.Editor, error) {
+	name := filepath.Base(file)
+	if !strings.EqualFold(path.Ext(name), ".gmap") {
+		ed, err := level.LoadData(data, name)
+		if err == nil {
+			ed.Path = ""
+		}
+		return ed, err
+	}
+	ed, err := level.NewGMap(data, name, func(m level.GMapCell) *levelfmt.Level {
+		beside := path.Join(path.Dir(file), m.File())
+		if member, err := assets.Read(beside); err == nil {
+			if sub, err := levelfmt.Decode(member, beside); err == nil {
+				return sub
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		ed.Dirty = false
+	}
+	return ed, err
+}
+
 func (a *App) openChosen(f fileChoice) {
 	if a.openTab == 0 {
 		data, err := f.data()
@@ -1068,10 +1093,7 @@ func (a *App) openChosen(f fileChoice) {
 		var data []byte
 		data, err = f.data()
 		if err == nil {
-			ed, err = level.LoadData(data, f.name)
-			if err == nil {
-				ed.Path = ""
-			}
+			ed, err = loadBundledLevel(f.path, data)
 		}
 	}
 	if err != nil {

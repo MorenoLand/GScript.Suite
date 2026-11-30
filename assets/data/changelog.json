@@ -1,5 +1,36 @@
 [
   {
+    "version": "1.0.3",
+    "date": "2026-11-29",
+    "tag": "GSuite",
+    "changes": [
+      "The offline tutorial gmap and its nine levels are bundled and open from Open Default in the desktop and browser builds",
+      "Play mode draws the player, NPCs and baddies in depth order by their bottom edge, and honors drawunderplayer and drawoverplayer",
+      "Play mode no longer shows NPC placeholders, level link boxes or sign boxes",
+      "Signs open when the player walks up into them, stop movement while being read, page with Up or the action keys and close with M",
+      "Signs draw embedded #i images, symbols and player codes, and setletters changes the sign font",
+      "Characters and objects that use single-direction animations are visible again",
+      "The Soft Light Stream preset and other unrotated additive particles render several times faster",
+      "Long gani movies play and scrub far faster in the browser build: timeline previews are drawn once and reused, and only the visible part of the ruler is drawn",
+      "Large gmaps no longer crash the app on open: level tiles are drawn in chunks that stay within GPU texture limits, off-screen objects are skipped, and PNG export handles them",
+      "Gmap member levels that are not beside the gmap are found by file name in the working folder, and saving writes only changed levels back to where they were loaded from",
+      "Level and play mode zoom use the original steps from 25% to 800%",
+      "Zoomed-out levels with thousands of NPCs draw several times faster and pan without stuttering",
+      "NPC position changes in if (created) and onCreated blocks, such as x+=.5, apply in the editor without changing the saved position",
+      "setimgpart and setgifpart work without parentheses or quotes",
+      "Copying, cutting and pasting a tile selection no longer carries along links, signs or NPCs inside it",
+      "Pasted tiles float as a selection that can be moved and expanded before clicking outside to apply",
+      "Save All reports files it could not write, an unchanged read-only gmap no longer blocks saving, and reopened gmaps are not marked as modified",
+      "Reopened gmaps keep the tileset saved in their levels, objects placed past a level's edge stay in that level when saved, and sign text no longer gains a line on every save",
+      "Buttons keep a raised edge under color schemes and custom CSS themes, dialog buttons included, and sink while pressed",
+      "Object selection highlights stay inside the level canvas",
+      "Terrain gmaps draw without gaps at the top, and the play-mode camera follows the player's height on them",
+      "Selections and tile stamps on terrain line up with the mouse and show the tiles that will be placed",
+      "The grid and noclip buttons and zooming work in play mode",
+      "Open File in the browser build opens the browser's file picker"
+    ]
+  },
+  {
     "version": "1.0.2",
     "date": "2026-11-29",
     "tag": "GSuite",

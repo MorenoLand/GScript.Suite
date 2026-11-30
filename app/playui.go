@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -150,60 +152,104 @@ func npcTouchText(ed *level.Editor, o levelfmt.Object) (string, bool) {
 }
 
 func (a *App) openPlaySign(text string) bool {
-	text = strings.ReplaceAll(text, "\r", "")
-	var lines []string
-	for _, ln := range strings.Split(text, "\n") {
-		if strings.TrimSpace(ln) != "" {
-			lines = append(lines, ln)
-		}
-	}
-	if len(lines) == 0 {
+	text = a.expandPlayerCodes(strings.ReplaceAll(text, "\r", ""))
+	text = strings.TrimRight(strings.ReplaceAll(text, "#b", "\n"), " \t\r\n")
+	if text == "" {
 		return false
 	}
-	a.playSignLines = lines
+	a.playSignLines = strings.Split(text, "\n")
 	a.playSignPage = 0
 	a.playSignOpen = true
 	a.playMoveWasDown = true
 	a.playTouchTimer = 0.4
-	a.playFreezeTimer = 0
+	a.playFreezeTimer, a.playAttackTimer = 0, 0
 	return true
 }
 
-func (a *App) advancePlaySign() {
+var (
+	rePlayerCode = regexp.MustCompile(`#(K\([^)]*\)|[#12358Lacgmn])`)
+	reSetLetters = regexp.MustCompile(`(?i)\bsetletters\s*\(?\s*"?([^;"()]+)`)
+	reEnterBlock = regexp.MustCompile(`(?is)(?:playerenters|\bcreated|onPlayerEnters\s*\(\s*\)|onCreated\s*\(\s*\))[^{;]*(?:\{[^}]*?)?\bsetletters\b[^;}]*`)
+)
+
+// expandPlayerCodes replaces the number sign codes of a sign text with the player's own words; the suite has no horse, account or guild.
+func (a *App) expandPlayerCodes(text string) string {
+	words := map[string]string{"#": "#", "1": a.player.Sword, "2": a.player.Shield, "3": a.player.Head, "5": "", "8": a.player.Body, "a": "", "c": a.playChatMsg, "g": "", "m": strings.TrimSuffix(a.playGani, ".gani"), "n": a.player.Nick}
+	if a.active >= 0 && a.active < len(a.docs) {
+		words["L"] = a.docs[a.active].Title
+	}
+	return rePlayerCode.ReplaceAllStringFunc(text, func(code string) string {
+		if code[1] == 'K' {
+			n, _ := strconv.Atoi(strings.TrimSpace(code[3 : len(code)-1]))
+			return string([]byte{byte(n)})
+		}
+		return words[code[1:]]
+	})
+}
+
+// applyPlayLetters switches the sign font to the picture named by a setletters command in the script.
+func (a *App) applyPlayLetters(code string) {
+	if m := reSetLetters.FindStringSubmatch(code); m != nil {
+		if img := playImage(strings.TrimSpace(m[1])); img != nil {
+			a.playLetters = img
+		}
+	}
+}
+
+// enterPlayLetters applies the setletters commands the level's NPCs run when the player enters.
+func (a *App) enterPlayLetters(ed *level.Editor) {
+	for _, o := range ed.Level.Objects {
+		if o.Type == levelfmt.ObjNPC {
+			a.applyPlayLetters(reEnterBlock.FindString(o.Code))
+		}
+	}
+}
+
+func playImage(name string) image.Image {
+	for _, path := range []string{"images/" + name, name} {
+		if img, err := assets.Image(path); err == nil {
+			return img
+		}
+	}
+	return nil
+}
+
+func (a *App) advancePlaySign(up bool) {
 	if !a.playSignOpen {
 		return
 	}
-	audio.Play("nextpage.wav")
+	if up {
+		if a.playSignPage >= 3 {
+			audio.Play("nextpage.wav")
+			a.playSignPage -= 3
+		}
+		return
+	}
 	if a.playSignPage+3 < len(a.playSignLines) {
+		audio.Play("nextpage.wav")
 		a.playSignPage += 3
 		return
 	}
+	a.closePlaySign()
+}
+
+func (a *App) closePlaySign() {
 	a.playSignOpen = false
 	a.playSignLines = nil
 	a.playSignPage = 0
-	a.playSignLock = true
 }
 
+// touchPlaySign reads the sign half a tile above the player's collision box when the player faces up and that point is blocked.
 func (a *App) touchPlaySign(ed *level.Editor) bool {
-	a.playTouchCount++
-	if a.playSignOpen || a.playDir != 0 || a.playTouchTimer > 0 || a.playSignLock {
-		a.playTouchBlocked = "guard"
+	x, y := a.playX, a.playY-8
+	if a.playSignOpen || a.playDir != 0 {
 		return false
 	}
-	if a.playY-1 < 0 {
+	o, ok := findSignAt(ed, x, y)
+	if kind := ed.TileTypeAt(x, y); !ok || kind != 22 && kind != 20 && objectInBox(ed, x, y, x, y) < 0 {
 		return false
 	}
-	pts := [][2]float64{{a.playX, a.playY + 1}, {a.playX - 5, a.playY + 1}, {a.playX + 5, a.playY + 1}}
-	for _, p := range pts {
-		if o, ok := findSignAt(ed, p[0], p[1]); ok {
-			if a.openPlaySign(o.Text) {
-				a.playTouchBlocked = "opened"
-				a.playSignLock = true
-				return true
-			}
-		}
-	}
-	return false
+	return a.openPlaySign(o.Text)
 }
 
 func findSignAt(ed *level.Editor, x, y float64) (levelfmt.Object, bool) {
@@ -212,7 +258,7 @@ func findSignAt(ed *level.Editor, x, y float64) (levelfmt.Object, bool) {
 			continue
 		}
 		ox, oy := o.X*16, o.Y*16
-		if x >= ox && x < ox+32 && y >= oy && y < oy+32 {
+		if x >= ox && x <= ox+32 && y >= oy && y <= oy+16 {
 			return o, true
 		}
 	}
@@ -222,11 +268,6 @@ func findSignAt(ed *level.Editor, x, y float64) (levelfmt.Object, bool) {
 func (a *App) tryPlayGrab() {
 	if !a.playMode || a.playSignOpen {
 		return
-	}
-	if a.playDir == 0 {
-		if a.touchPlaySign(a.playingLevel) {
-			return
-		}
 	}
 	ed := a.playingLevel
 	if ed == nil {
@@ -241,6 +282,7 @@ func (a *App) tryPlayGrab() {
 		if o.Type != levelfmt.ObjNPC && o.Type != levelfmt.ObjChest && o.Type != levelfmt.ObjSign {
 			continue
 		}
+		o = ed.Placed(o)
 		ox, oy := o.X*16, o.Y*16
 		if absF(fx-ox) < 32 && absF(fy-oy) < 32 {
 			nearby = true
@@ -282,20 +324,14 @@ func (a *App) touchPlayNPC(ed *level.Editor) bool {
 		if o.Type != levelfmt.ObjNPC {
 			continue
 		}
-		if a.playNPCLock == i {
-			continue
-		}
-		text, ok := npcTouchText(ed, o)
-		if !ok {
+		if a.playNPCLock == i || npcTouchBody(o.Code) == "" {
 			continue
 		}
 		w, h := npcSize(o)
+		o = ed.Placed(o)
 		ox, oy := o.X*16, o.Y*16
-		if px1 > ox && px0 < ox+w && py1 > oy && py0 < oy+h {
-			if a.openPlaySign(text) {
-				a.playNPCLock = i
-				return true
-			}
+		if px1 > ox && px0 < ox+w && py1 > oy && py0 < oy+h && a.sayPlayNPC(ed, i) {
+			return true
 		}
 	}
 	return false
@@ -321,7 +357,11 @@ type npcShape struct {
 	tiles []int
 }
 
-func parseNPCShape(code string) npcShape {
+var npcShapes = map[string]npcShape{}
+
+func parseNPCShape(code string) npcShape { return level.Memo(npcShapes, code, readNPCShape) }
+
+func readNPCShape(code string) npcShape {
 	if m := reShape2.FindStringSubmatch(code); m != nil {
 		sh := npcShape{kind: 2}
 		sh.w = atoiSafe(m[1])
@@ -354,18 +394,34 @@ func (a *App) blockedByObject(ed *level.Editor, nx, ny float64) bool {
 	if a.playNoclip {
 		return false
 	}
-	pcx, pcy := nx, ny+7
-	hw, hh := 8.0, 7.0
-	px0, py0 := pcx-hw, pcy-hh
-	px1, py1 := pcx+hw, pcy+hh
+	i := objectInBox(ed, nx-8, ny, nx+8, ny+14)
+	if i >= 0 && ed.Level.Objects[i].Type == levelfmt.ObjNPC && a.playNPCLock != i {
+		a.sayPlayNPC(ed, i)
+	}
+	return i >= 0
+}
+
+// sayPlayNPC runs the letters and dialogue of an NPC's touch event and reports whether a sign opened.
+func (a *App) sayPlayNPC(ed *level.Editor, i int) bool {
+	a.applyPlayLetters(npcTouchBody(ed.Level.Objects[i].Code))
+	text, ok := npcTouchText(ed, ed.Level.Objects[i])
+	if ok = ok && a.openPlaySign(text); ok {
+		a.playNPCLock = i
+	}
+	return ok
+}
+
+// objectInBox returns the index of the first NPC or chest overlapping a box in level pixels, or -1.
+func objectInBox(ed *level.Editor, px0, py0, px1, py1 float64) int {
 	for i, o := range ed.Level.Objects {
 		if o.Type != levelfmt.ObjNPC && o.Type != levelfmt.ObjChest {
 			continue
 		}
+		o = ed.Placed(o)
 		ox, oy := o.X*16, o.Y*16
 		if o.Type == levelfmt.ObjChest {
 			if px1 > ox && px0 < ox+32 && py1 > oy && py0 < oy+32 {
-				return true
+				return i
 			}
 			continue
 		}
@@ -381,12 +437,7 @@ func (a *App) blockedByObject(ed *level.Editor, nx, ny float64) bool {
 					}
 					bx, by := ox+float64(tx*16), oy+float64(ty*16)
 					if px1 > bx && px0 < bx+16 && py1 > by && py0 < by+16 {
-						if a.playNPCLock != i {
-							if text, ok := npcTouchText(ed, o); ok && a.openPlaySign(text) {
-								a.playNPCLock = i
-							}
-						}
-						return true
+						return i
 					}
 				}
 			}
@@ -402,15 +453,10 @@ func (a *App) blockedByObject(ed *level.Editor, nx, ny float64) bool {
 			bx, by, bw, bh = ox, oy, w, h
 		}
 		if px1 > bx && px0 < bx+bw && py1 > by && py0 < by+bh {
-			if a.playNPCLock != i {
-				if text, ok := npcTouchText(ed, o); ok && a.openPlaySign(text) {
-					a.playNPCLock = i
-				}
-			}
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 var playPatterns = []struct {
@@ -649,6 +695,7 @@ func (a *App) triggerPlayLink(o levelfmt.Object) {
 	a.playLinkActive = map[int]bool{}
 	a.playSignOpen = false
 	a.playSignLines = nil
+	a.enterPlayLetters(target)
 }
 
 func (a *App) tryPlayHide() bool {
@@ -706,15 +753,9 @@ func (a *App) drawPlayOverlays(c *ui.Context, window image.Rectangle) {
 	}
 }
 
-var playLetters image.Image
-
 func (a *App) drawPlaySignPanel(c *ui.Context, window image.Rectangle) {
-	if playLetters == nil {
-		if img, err := assets.Image("images/letters.png"); err == nil {
-			playLetters = img
-		}
-	}
-	if playLetters == nil {
+	letters := a.playLetters
+	if letters == nil {
 		return
 	}
 	baseW := float64(c.Gtx.Metric.Dp(unit.Dp(384)))
@@ -728,21 +769,24 @@ func (a *App) drawPlaySignPanel(c *ui.Context, window image.Rectangle) {
 	s := baseW / 384
 	h := 144 * s
 	x := float64(window.Min.X) + (float64(window.Dx())-baseW)/2
-	y := float64(window.Min.Y) + float64(window.Dy())*0.62 - h/2
+	y := float64(max(window.Min.Y, min(a.playSignTop, window.Max.Y-int(h))))
 	panel := image.Rect(int(x), int(y), int(x+baseW), int(y+h))
 	info, reg := a.area("playSignPanel").Update(c.Gtx, panel, pointer.CursorPointer)
 	reg()
 	if info.Clicked {
-		a.advancePlaySign()
+		a.advancePlaySign(false)
+		if !a.playSignOpen {
+			return
+		}
 	}
 	px := func(v float64) int { return int(x + v*s) }
 	py := func(v float64) int { return int(y + v*s) }
-	fill := color.NRGBA{R: 255, G: 247, B: 206, A: 255}
-	ui.Fill(c.Ops(), image.Rect(px(16), py(24), px(368), py(112)), fill)
-	ui.Fill(c.Ops(), image.Rect(px(24), py(16), px(360), py(24)), fill)
+	pixel := func(x int) color.NRGBA {
+		return color.NRGBAModel.Convert(letters.At(letters.Bounds().Min.X+x, letters.Bounds().Min.Y+223)).(color.NRGBA)
+	}
 	glyph := func(index int, gx, gy float64) {
-		src := image.Rect((index%16)*16, (index/16)*32, (index%16)*16+16, (index/16)*32+32)
-		ui.DrawSubImage(c.Ops(), playLetters, src, image.Rect(px(gx), py(gy), px(gx+16), py(gy+32)), true)
+		src := image.Rect((index%16)*16, (index/16)*32, (index%16)*16+16, (index/16)*32+32).Add(letters.Bounds().Min)
+		ui.DrawSubImage(c.Ops(), letters, src, image.Rect(px(gx), py(gy), px(gx+16), py(gy+32)), true)
 	}
 	for column := 1; column < 23; column++ {
 		glyph(0x64, float64(column*16), 0)
@@ -756,31 +800,64 @@ func (a *App) drawPlaySignPanel(c *ui.Context, window image.Rectangle) {
 	glyph(0x61, 368, 0)
 	glyph(0x62, 0, 112)
 	glyph(0x63, 368, 112)
+	if fill := pixel(254); fill.A != 0 {
+		ui.Fill(c.Ops(), image.Rect(px(16), py(24), px(368), py(112)), fill)
+	}
+	if fill := pixel(255); fill.A != 0 {
+		ui.Fill(c.Ops(), image.Rect(px(24), py(24), px(360), py(104)), fill)
+	}
 	for row, line := range a.playSignLines[a.playSignPage:minInt(a.playSignPage+3, len(a.playSignLines))] {
-		gx := 16.0
+		gx, gy := 16.0, float64(16+row*32)
+		draw := func(index int) {
+			glyph(index, gx, gy)
+			gx += float64(levelfmt.SignWidths[index]) * 2
+		}
 		for i := 0; i < len(line); i++ {
-			ch := line[i]
-			idx := strings.IndexByte(levelfmt.SignGlyphs, ch)
-			if idx < 0 {
-				continue
+			if strings.HasPrefix(line[i:], "#i") {
+				i++
+				if end := strings.IndexByte(line[i:], ')'); strings.HasPrefix(line[i+1:], "(") && end > 0 {
+					items := strings.Split(line[i+2:i+end], ",")
+					if img := playImage(strings.TrimSpace(items[0])); img != nil {
+						src := img.Bounds()
+						if len(items) >= 5 {
+							var n [4]int
+							for j := range n {
+								n[j], _ = strconv.Atoi(strings.TrimSpace(items[j+1]))
+							}
+							src = image.Rect(n[0], n[1], n[0]+n[2], n[1]+n[3]).Add(src.Min).Intersect(src)
+						}
+						ui.DrawSubImage(c.Ops(), img, src, image.Rect(px(gx), py(gy), px(gx+float64(src.Dx())), py(gy+float64(src.Dy()))), true)
+						gx += float64(src.Dx())
+					}
+					i += end
+				}
+			} else if line[i] == '#' {
+				if i+1 >= len(line) {
+					break
+				}
+				if symbol := strings.IndexByte(levelfmt.SignSymbols, line[i+1]); symbol >= 0 {
+					for _, index := range levelfmt.SignSymbolGlyphs[symbol] {
+						draw(index)
+					}
+					i++
+				} else {
+					draw(levelfmt.SignHashGlyph)
+				}
+			} else if index := strings.IndexByte(levelfmt.SignGlyphs, line[i]); index >= 0 {
+				draw(index)
+			} else if r, n := utf8.DecodeRuneInString(line[i:]); r != '\r' {
+				colorX := 252
+				if unicode.IsUpper(r) {
+					colorX = 253
+				}
+				size := unit.Sp(float32(24*s) / c.Gtx.Metric.PxPerSp)
+				w := c.Fonts.Measure(c.Gtx, string(r), size, "", 1<<20, ui.AlignStart).X
+				c.TextFont(image.Rect(px(gx), py(gy), px(gx)+w+2, py(gy+32)), string(r), size, "", pixel(colorX), ui.AlignStart)
+				gx += float64(w) / s
+				i += n - 1
 			}
-			if ch != ' ' {
-				glyph(idx, gx, float64(18+row*32))
-			}
-			adv := 6.0
-			if idx < len(levelfmt.SignWidths) {
-				adv = float64(levelfmt.SignWidths[idx])
-			}
-			gx += adv*1.78 + signKern(line, i)
 		}
 	}
-}
-
-func signKern(line string, i int) float64 {
-	if i+1 < len(line) && line[i] >= 'A' && line[i] <= 'Z' && line[i+1] >= 'a' && line[i+1] <= 'z' {
-		return 1
-	}
-	return 0
 }
 
 func minInt(a, b int) int {

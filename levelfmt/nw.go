@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -58,6 +59,10 @@ type Object struct {
 
 	// ID names the object while its level is open; it is not part of the level file.
 	ID string
+
+	// Home is the gmap member the object was loaded from, counted from 1, with HomeX and HomeY its position then.
+	Home         int
+	HomeX, HomeY float64
 }
 
 // Level is an editable Graal level.
@@ -224,7 +229,7 @@ func (l *Level) EncodeNW() []byte {
 				fmt.Fprintf(&b, " %d", o.LayerIndex)
 			}
 			b.WriteByte('\n')
-			b.WriteString(o.Text)
+			b.WriteString(strings.TrimSuffix(o.Text, "\n"))
 			b.WriteString("\nSIGNEND\n\n")
 		case ObjChest:
 			item := o.ItemName
@@ -852,25 +857,36 @@ func DecodeLegacy(data []byte) (*Level, error) {
 }
 
 // SignGlyphs is the Graal sign font alphabet used by the suite.
-const SignGlyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?-.,#>()####\"':/~&### <####;"
+const SignGlyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?-.,#>()#####\"####':/~&### <####;\n"
+
+// SignSymbols names the symbols a sign writes as '#' and one of these letters.
+const SignSymbols = "ABXYudlrhxyz4."
+
+// SignHashGlyph is the glyph of a '#' that names no symbol.
+const SignHashGlyph = 86
+
+// SignSymbolGlyphs is the run of glyphs of each of SignSymbols.
+var SignSymbolGlyphs = [][]int{{91}, {92}, {93}, {94}, {77}, {78}, {79}, {80}, {74, 75}, {71}, {72}, {73}, {87, 88}, {67}}
 
 // SignWidths is the per-glyph pixel width table.
-var SignWidths = []int{6, 6, 6, 6, 6, 6, 6, 6, 3, 6, 6, 6, 7, 6, 6, 6, 6, 6, 6, 7, 6, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 3, 5, 6, 3, 7, 6, 6, 6, 6, 5, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 4, 4, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6}
+var SignWidths = []int{6, 6, 6, 6, 6, 6, 6, 6, 3, 6, 6, 6, 7, 6, 6, 6, 6, 6, 6, 7, 6, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 3, 5, 6, 3, 7, 6, 6, 6, 6, 5, 6, 6, 6, 7, 7, 7, 7, 6, 6, 4, 6, 6, 6, 6, 6, 6, 6, 6, 3, 7, 6, 4, 4, 6, 6, 6, 6, 6, 6, 6, 8, 8, 5, 7, 7, 7, 7, 4, 3, 7, 8, 7, 8, 8, 8, 4, 6, 8, 8, 8, 8, 6, 2, 0, 0, 0}
 
-// DecodeSignText decodes the 5-bit sign alphabet to plain text.
+// DecodeSignText decodes the sign alphabet to plain text.
 func DecodeSignText(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\n' {
-			b.WriteByte('\n')
-			continue
-		}
-		idx := int(c) - 32
+		idx := int(s[i]) - 32
 		if idx < 0 || idx >= len(SignGlyphs) {
 			continue
 		}
 		b.WriteByte(SignGlyphs[idx])
+		if SignGlyphs[idx] != '#' {
+			continue
+		}
+		if symbol := slices.IndexFunc(SignSymbolGlyphs, func(run []int) bool { return run[0] == idx }); symbol >= 0 {
+			b.WriteByte(SignSymbols[symbol])
+			i += len(SignSymbolGlyphs[symbol]) - 1
+		}
 	}
 	return b.String()
 }
@@ -878,16 +894,19 @@ func DecodeSignText(s string) string {
 // EncodeSignText encodes text using the sign alphabet.
 func EncodeSignText(s string) string {
 	var b strings.Builder
-	for _, r := range s {
-		if r == '\n' {
-			b.WriteByte('\n')
-			continue
+	for i := 0; i < len(s); i++ {
+		if s[i] == '#' {
+			if i+1 < len(s) && strings.IndexByte(SignSymbols, s[i+1]) >= 0 {
+				for _, glyph := range SignSymbolGlyphs[strings.IndexByte(SignSymbols, s[i+1])] {
+					b.WriteByte(byte(glyph + 32))
+				}
+				i++
+			} else {
+				b.WriteByte(SignHashGlyph + 32)
+			}
+		} else if idx := strings.IndexByte(SignGlyphs, s[i]); idx >= 0 {
+			b.WriteByte(byte(idx + 32))
 		}
-		idx := strings.IndexRune(SignGlyphs, r)
-		if idx < 0 {
-			idx = 8 // space
-		}
-		b.WriteByte(byte(idx + 32))
 	}
 	return b.String()
 }

@@ -124,8 +124,7 @@ func (a *App) drawCSSDialog(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			bg = color.NRGBA{R: uint8(min(255, int(bg.R)+16)), G: uint8(min(255, int(bg.G)+16)), B: uint8(min(255, int(bg.B)+16)), A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, color.NRGBA{R: 0x0a, G: 0x0a, B: 0x0a, A: 255})
+		ui.Bevel(c.Ops(), br, bg, bg, info.Pressed && info.Hover)
 		c.TextMid(br, label, 12, fg, ui.AlignCenter)
 		reg()
 		return info.Clicked

@@ -104,7 +104,7 @@ func (a *App) selectPlayGani(ed *level.Editor, pulling bool) {
 	if a.playCarrying != "" && (sitting || swimming) {
 		a.throwPlayObject()
 	}
-	if a.playAttackTimer > 0 || a.playFreezeTimer > 0 || a.playSignOpen {
+	if a.playAttackTimer > 0 || a.playFreezeTimer > 0 {
 		return
 	}
 	name := a.pGani(0, "idle.gani")

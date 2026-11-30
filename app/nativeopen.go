@@ -145,10 +145,62 @@ func (a *App) nativeSaveAs() {
 	}()
 }
 
-// openNativeFile shows the operating system file picker and opens the chosen
+type pickedFile struct {
+	name string
+	data []byte
+}
+
+func (a *App) openFileData(name, path string, data []byte) {
+	ext := strings.ToLower(filepath.Ext(name))
+	a.showOpen = false
+	a.showDefaults = false
+	if path != "" && slices.Contains([]string{".nw", ".graal", ".zelda", ".gmap", ".gani"}, ext) {
+		opened := len(a.docs)
+		if err := a.OpenPath(path); err != nil {
+			a.status = "Open failed: " + err.Error()
+			return
+		}
+		if ed := a.activeLevel(); ed != nil && len(a.docs) > opened {
+			ed.Zoom, ed.CenterPending = 2, true
+		}
+		a.status = "Opened " + name
+		return
+	}
+	if ext == ".gani" {
+		if err := a.openGani(name, data, ""); err == nil {
+			a.status = "Opened " + name
+		}
+		return
+	}
+	if ed, err := level.LoadData(data, name); err == nil {
+		ed.Zoom = 2
+		ed.CenterPending = true
+		a.addLevelTab(ed)
+		a.status = "Opened " + name
+		return
+	}
+	// Fall back to plain gani parsing for extensionless files.
+	if an, err := gani.Parse(data); err == nil {
+		a.openDocument(&Doc{Kind: KindGani, Title: name, Gani: an, GV: newGaniView()})
+		a.status = "Opened " + name
+	}
+}
+
+// openNativeFile shows the operating system or browser file picker and opens the chosen
 // level, gani or script/object file in a new tab.
 func (a *App) openNativeFile() {
-	if a.explorer == nil || runtime.GOOS == "js" {
+	if runtime.GOOS == "js" {
+		pickFiles(".nw,.gmap,.graal,.zelda,.gani", true, func(files []pickedFile) {
+			a.queueUI(func() {
+				for _, f := range files {
+					a.openFileData(f.name, "", f.data)
+				}
+			})
+			a.win.Invalidate()
+		})
+		return
+	}
+	if a.explorer == nil {
 		a.showOpen = true
 		a.openTab = 1
 		return
@@ -171,40 +223,6 @@ func (a *App) openNativeFile() {
 		if err != nil {
 			return
 		}
-		a.queueUI(func() {
-			ext := strings.ToLower(filepath.Ext(name))
-			a.showOpen = false
-			a.showDefaults = false
-			if path != "" && slices.Contains([]string{".nw", ".graal", ".zelda", ".gmap", ".gani"}, ext) {
-				opened := len(a.docs)
-				if err := a.OpenPath(path); err != nil {
-					a.status = "Open failed: " + err.Error()
-					return
-				}
-				if ed := a.activeLevel(); ed != nil && len(a.docs) > opened {
-					ed.Zoom, ed.CenterPending = 2, true
-				}
-				a.status = "Opened " + name
-				return
-			}
-			if ext == ".gani" {
-				if err := a.openGani(name, data, ""); err == nil {
-					a.status = "Opened " + name
-				}
-				return
-			}
-			if ed, err := level.LoadData(data, name); err == nil {
-				ed.Zoom = 2
-				ed.CenterPending = true
-				a.addLevelTab(ed)
-				a.status = "Opened " + name
-				return
-			}
-			// Fall back to plain gani parsing for extensionless files.
-			if an, err := gani.Parse(data); err == nil {
-				a.openDocument(&Doc{Kind: KindGani, Title: name, Gani: an, GV: newGaniView()})
-				a.status = "Opened " + name
-			}
-		})
+		a.queueUI(func() { a.openFileData(name, path, data) })
 	}()
 }

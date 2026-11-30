@@ -11,11 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gioui.org/op"
 	"gioui.org/op/paint"
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/MorenoLand/GScript.Suite2/assets"
 	"github.com/MorenoLand/GScript.Suite2/fsutil"
 	"github.com/MorenoLand/GScript.Suite2/levelfmt"
+	"github.com/MorenoLand/GScript.Suite2/ui"
 )
 
 // Tool is the active canvas tool.
@@ -39,7 +42,7 @@ type Editor struct {
 	Tileset     image.Image
 	TilesetType int
 
-	Zoom int
+	Zoom float64
 	PanX int
 	PanY int
 	// CenterPending recenters the view on the next draw, once the real canvas
@@ -74,14 +77,23 @@ type Editor struct {
 	Tiledefs   []Tiledef
 	ownTileset string
 
-	rev           int
-	cache         *image.RGBA
-	cacheLayers   int
-	cacheOp       paint.ImageOp
-	cacheOpSource *image.RGBA
+	rev         int
+	chunks      map[image.Point]levelChunk
+	sheets      map[int]*image.RGBA
+	sheetSource image.Image
+	source      string
 
 	undo []snapshot
 	redo []snapshot
+}
+
+const chunkTiles = 64
+
+type levelChunk struct {
+	rev, detail int
+	sum         uint64
+	tileset     image.Image
+	op          paint.ImageOp
 }
 
 type snapshot struct {
@@ -181,7 +193,7 @@ func Open(path string) (*Editor, error) {
 	e.Path = path
 	e.Name = filepath.Base(path)
 	if e.GMap != nil {
-		e.loadMembers(filepath.Dir(path))
+		e.LoadMembers()
 	}
 	return e, nil
 }
@@ -234,16 +246,72 @@ func (e *Editor) TileRect(idx int) image.Rectangle {
 		idx = 0
 	}
 	tw, th := 16, 16
-	tilesPerRow := 128
-	if e.Tileset != nil {
-		tilesPerRow = e.Tileset.Bounds().Dx() / tw
-		if tilesPerRow < 1 {
-			tilesPerRow = 1
-		}
-	}
+	tilesPerRow := e.TileColumns()
 	x := (idx % tilesPerRow) * tw
 	y := (idx / tilesPerRow) * th
 	return image.Rect(x, y, x+tw, y+th)
+}
+
+// TileColumns is the number of tile indexes per tileset row, which terrain fixes at 128 whatever the image width.
+func (e *Editor) TileColumns() int {
+	if e.Tileset == nil || e.Terrain() != nil {
+		return levelfmt.TilesPerRow
+	}
+	return max(1, e.Tileset.Bounds().Dx()/16)
+}
+
+// Zooms are the level view scale steps.
+var Zooms = []float64{0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8}
+
+// ZoomStep moves delta steps along Zooms from the step nearest to zoom.
+func ZoomStep(zoom float64, delta int) float64 {
+	return Zooms[max(0, min(len(Zooms)-1, ZoomIndex(zoom)+delta))]
+}
+
+// ZoomIndex is the position in Zooms of the step nearest to zoom.
+func ZoomIndex(zoom float64) int {
+	best := 0
+	for i, step := range Zooms {
+		if math.Abs(step-zoom) < math.Abs(Zooms[best]-zoom) {
+			best = i
+		}
+	}
+	return best
+}
+
+// Scaled converts a level pixel length to screen pixels.
+func Scaled(v int, zoom float64) int { return int(math.Round(float64(v) * zoom)) }
+
+// ScaledRect converts a level pixel rectangle to screen pixels.
+func ScaledRect(r image.Rectangle, zoom float64) image.Rectangle {
+	return image.Rect(Scaled(r.Min.X, zoom), Scaled(r.Min.Y, zoom), Scaled(r.Max.X, zoom), Scaled(r.Max.Y, zoom))
+}
+
+// Scale is the view zoom, 1 when unset.
+func (e *Editor) Scale() float64 {
+	if e.Zoom <= 0 {
+		return 1
+	}
+	return e.Zoom
+}
+
+// LevelPoint converts a canvas position to level tiles, following the terrain surface.
+func (e *Editor) LevelPoint(px, py int) (float64, float64) {
+	z := e.Scale()
+	x, y := float64(px-e.PanX)/(16*z), float64(py-e.PanY)/(16*z)
+	if g := e.Terrain(); g != nil {
+		y = g.RowAt(x, y)
+	}
+	return x, y
+}
+
+// SurfacePoint is the screen offset of a level position from the level origin, lifted by the terrain at (hx, hy).
+func (e *Editor) SurfacePoint(x, y, hx, hy float64) image.Point {
+	z, lift := 16*e.Scale(), 0.0
+	if g := e.Terrain(); g != nil {
+		lift = g.SurfaceHeight(hx, hy)
+	}
+	return image.Pt(int(math.Round(x*z)), int(math.Round((y-lift)*z)))
 }
 
 // Save serialises and writes the level to Path. It returns the bytes written.
@@ -312,30 +380,96 @@ func (e *Editor) TerrainOffset(tx, ty int) int {
 	return -int(math.Round(e.TerrainHeightAt(tx*16+8, ty*16+16) * 16))
 }
 
-// Touch invalidates the cached level bitmap.
-func (e *Editor) Touch() {
-	e.rev++
-	e.cache = nil
+// Touch invalidates the cached level bitmaps.
+func (e *Editor) Touch() { e.rev++ }
+
+// Revision changes whenever the level tiles need to be composited again.
+func (e *Editor) Revision() int { return e.rev }
+
+// DrawTiles paints the chunks of the level that overlap view, keeping every texture within GPU size limits.
+func (e *Editor) DrawTiles(ops *op.Ops, view image.Rectangle, origin image.Point, zoom float64, nearest bool) {
+	area := view.Sub(origin).Intersect(image.Rect(0, 0, Scaled(e.Level.Width*16, zoom), Scaled(e.Level.Height*16, zoom)))
+	if e.Tileset == nil || area.Empty() {
+		return
+	}
+	size, detail := Scaled(chunkTiles*16, zoom), max(1, int(1/zoom))
+	shown := image.Rect(area.Min.X/size, area.Min.Y/size, (area.Max.X-1)/size+1, (area.Max.Y-1)/size+1)
+	if e.chunks == nil {
+		e.chunks = map[image.Point]levelChunk{}
+	}
+	if len(e.chunks) > shown.Dx()*shown.Dy()+32 {
+		maps.DeleteFunc(e.chunks, func(at image.Point, _ levelChunk) bool { return !at.In(shown) })
+	}
+	for cy := shown.Min.Y; cy < shown.Max.Y; cy++ {
+		for cx := shown.Min.X; cx < shown.Max.X; cx++ {
+			at := image.Pt(cx, cy)
+			chunk, ok := e.chunks[at]
+			if !ok || chunk.rev != e.rev || chunk.detail != detail {
+				tiles := image.Rectangle{Min: at.Mul(chunkTiles), Max: at.Add(image.Pt(1, 1)).Mul(chunkTiles)}.Intersect(image.Rect(0, 0, e.Level.Width, e.Level.Height))
+				if sum := e.tileSum(tiles); !ok || chunk.sum != sum || chunk.detail != detail || chunk.tileset != e.Tileset {
+					chunk = levelChunk{detail: detail, sum: sum, tileset: e.Tileset, op: paint.NewImageOp(e.Bitmap(tiles, detail))}
+				}
+				chunk.rev = e.rev
+				e.chunks[at] = chunk
+			}
+			bounds := image.Rectangle{Max: chunk.op.Size()}
+			ui.DrawImageOp(ops, chunk.op, bounds, ScaledRect(bounds, float64(detail)*zoom).Add(origin).Add(at.Mul(size)), nearest)
+		}
+	}
 }
 
-// Bitmap composites all visible tile layers into a level-sized image.
-func (e *Editor) Bitmap() *image.RGBA {
-	if e.cache != nil && e.cacheLayers == len(e.Level.Layers) {
-		return e.cache
+// tileSum fingerprints the visible tiles inside a tile rectangle.
+func (e *Editor) tileSum(tiles image.Rectangle) uint64 {
+	sum := uint64(14695981039346656037)
+	for li, layer := range e.Level.Layers {
+		if li < len(e.Visible) && !e.Visible[li] {
+			continue
+		}
+		sum = (sum ^ uint64(li+1)) * 1099511628211
+		for ty := tiles.Min.Y; ty < tiles.Max.Y; ty++ {
+			for _, idx := range layer.Tiles[ty*e.Level.Width+tiles.Min.X : ty*e.Level.Width+tiles.Max.X] {
+				sum = (sum ^ uint64(uint32(idx))) * 1099511628211
+			}
+		}
 	}
+	return sum
+}
+
+// tileSheet returns the tileset as RGBA shrunk by detail, so chunks composite at their final size.
+func (e *Editor) tileSheet(detail int) *image.RGBA {
+	if e.sheetSource != e.Tileset {
+		e.sheets, e.sheetSource = map[int]*image.RGBA{}, e.Tileset
+	}
+	if sheet := e.sheets[detail]; sheet != nil {
+		return sheet
+	}
+	b := e.Tileset.Bounds()
+	sheet := image.NewRGBA(image.Rect(0, 0, b.Dx()/detail, b.Dy()/detail))
+	if detail == 1 {
+		draw.Draw(sheet, sheet.Rect, e.Tileset, b.Min, draw.Src)
+	} else {
+		full := e.tileSheet(1)
+		xdraw.NearestNeighbor.Scale(sheet, sheet.Rect, full, image.Rect(0, 0, sheet.Rect.Dx()*detail, sheet.Rect.Dy()*detail), xdraw.Src, nil)
+	}
+	e.sheets[detail] = sheet
+	return sheet
+}
+
+// Bitmap composites the visible tile layers inside a tile rectangle, shrunk by detail.
+func (e *Editor) Bitmap(tiles image.Rectangle, detail int) *image.RGBA {
+	size := 16 / detail
+	img := image.NewRGBA(image.Rect(0, 0, tiles.Dx()*size, tiles.Dy()*size))
 	if e.Tileset == nil {
-		return image.NewRGBA(image.Rect(0, 0, 1, 1))
+		return img
 	}
-	w := e.Level.Width * 16
-	h := e.Level.Height * 16
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	sheet, b := e.tileSheet(detail), e.Tileset.Bounds()
 	for li := 0; li < len(e.Level.Layers); li++ {
 		if li < len(e.Visible) && !e.Visible[li] {
 			continue
 		}
 		layer := e.Level.Layers[li]
-		for ty := 0; ty < e.Level.Height; ty++ {
-			for tx := 0; tx < e.Level.Width; tx++ {
+		for ty := tiles.Min.Y; ty < tiles.Max.Y; ty++ {
+			for tx := tiles.Min.X; tx < tiles.Max.X; tx++ {
 				idx := layer.Tiles[ty*e.Level.Width+tx]
 				if idx < 0 {
 					if li != 0 {
@@ -344,24 +478,15 @@ func (e *Editor) Bitmap() *image.RGBA {
 					idx = 0
 				}
 				src := e.TileRect(idx)
-				if src.Max.X > e.Tileset.Bounds().Max.X || src.Max.Y > e.Tileset.Bounds().Max.Y {
+				if src.Max.X > b.Max.X || src.Max.Y > b.Max.Y {
 					continue
 				}
-				draw.Draw(img, image.Rect(tx*16, ty*16, tx*16+16, ty*16+16), e.Tileset, src.Min, draw.Over)
+				at := image.Pt(tx-tiles.Min.X, ty-tiles.Min.Y).Mul(size)
+				draw.Draw(img, image.Rectangle{Min: at, Max: at.Add(image.Pt(size, size))}, sheet, src.Min.Sub(b.Min).Div(detail), draw.Over)
 			}
 		}
 	}
-	e.cache = img
-	e.cacheLayers = len(e.Level.Layers)
 	return img
-}
-
-// BitmapOp is the GPU upload of Bitmap, reused until the bitmap is rebuilt.
-func (e *Editor) BitmapOp() paint.ImageOp {
-	if img := e.Bitmap(); img != e.cacheOpSource {
-		e.cacheOp, e.cacheOpSource = paint.NewImageOp(img), img
-	}
-	return e.cacheOp
 }
 
 // Snapshot captures the current state for undo.
@@ -438,10 +563,7 @@ func (e *Editor) Paint(tx, ty, tile int) {
 	if bh < 1 {
 		bh = 1
 	}
-	tpr := 128
-	if e.Tileset != nil && e.Tileset.Bounds().Dx() > 0 {
-		tpr = e.Tileset.Bounds().Dx() / 16
-	}
+	tpr := e.TileColumns()
 	for y := 0; y < bh; y++ {
 		for x := 0; x < bw; x++ {
 			t := tile
@@ -493,13 +615,8 @@ func (e *Editor) Fill(tx, ty, tile int) {
 
 // SelectedTileCoords converts a canvas position to a tile coordinate.
 func (e *Editor) SelectedTileCoords(px, py int) (int, int, bool) {
-	if e.Zoom < 1 {
-		e.Zoom = 1
-	}
-	wx := (px - e.PanX) / e.Zoom
-	wy := (py - e.PanY) / e.Zoom
-	tx := wx / 16
-	ty := wy / 16
+	x, y := e.LevelPoint(px, py)
+	tx, ty := int(math.Floor(x)), int(math.Floor(y))
 	if tx < 0 || ty < 0 || tx >= e.Level.Width || ty >= e.Level.Height {
 		return tx, ty, false
 	}
@@ -508,51 +625,25 @@ func (e *Editor) SelectedTileCoords(px, py int) (int, int, bool) {
 
 // CenterView centres the level in a viewport.
 func (e *Editor) CenterView(w, h int) {
-	lw := e.Level.Width * 16 * e.Zoom
-	lh := e.Level.Height * 16 * e.Zoom
-	e.PanX = (w - lw) / 2
-	e.PanY = (h - lh) / 2
+	e.PanX = (w - Scaled(e.Level.Width*16, e.Scale())) / 2
+	e.PanY = (h - Scaled(e.Level.Height*16, e.Scale())) / 2
 }
 
 // ZoomAt changes zoom level and keeps the world point under (ax, ay) stable.
 func (e *Editor) ZoomAt(delta, ax, ay int) {
-	old := e.Zoom
-	if old < 1 {
-		old = 1
-	}
-	z := old + delta
-	if z < 1 {
-		z = 1
-	}
-	if z > 8 {
-		z = 8
-	}
+	old := e.Scale()
+	z := ZoomStep(old, delta)
 	if z == old {
 		return
 	}
-	e.PanX = ax - (ax-e.PanX)*z/old
-	e.PanY = ay - (ay-e.PanY)*z/old
+	e.PanX = ax - Scaled(ax-e.PanX, z/old)
+	e.PanY = ay - Scaled(ay-e.PanY, z/old)
 	e.Zoom = z
 }
 
 // ZoomBy changes zoom and keeps the viewport centre stable.
 func (e *Editor) ZoomBy(delta, w, h int) {
-	old := e.Zoom
-	z := old + delta
-	if z < 1 {
-		z = 1
-	}
-	if z > 8 {
-		z = 8
-	}
-	if z == old {
-		return
-	}
-	cx := (w/2 - e.PanX) / old
-	cy := (h/2 - e.PanY) / old
-	e.Zoom = z
-	e.PanX = w/2 - cx*z
-	e.PanY = h/2 - cy*z
+	e.ZoomAt(delta, w/2, h/2)
 }
 
 // AddObject appends an object and marks dirty.

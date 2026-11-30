@@ -206,8 +206,7 @@ func (a *App) drawTileObjectsPanel(c *ui.Context, r image.Rectangle, ed *level.E
 		if info.Hover {
 			bg = color.NRGBA{R: uint8(min(255, int(bg.R)+16)), G: uint8(min(255, int(bg.G)+16)), B: uint8(min(255, int(bg.B)+16)), A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, border)
+		ui.Bevel(c.Ops(), br, bg, border, info.Pressed && info.Hover)
 		ic := a.icon(iconName, fg)
 		tw := 0
 		if label != "" {

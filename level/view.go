@@ -15,7 +15,7 @@ func (e *Editor) ClearHistory() { e.undo, e.redo = nil, nil }
 // View is a copy of the editor for rendering the given layers at a pan offset without touching the open view.
 func (e *Editor) View(panX, panY int, layers []int) *Editor {
 	v := *e
-	v.PanX, v.PanY, v.Zoom, v.cache, v.cacheOpSource = panX, panY, 1, nil, nil
+	v.PanX, v.PanY, v.Zoom, v.chunks = panX, panY, 1, nil
 	if layers != nil {
 		v.Visible = [8]bool{}
 		for _, layer := range layers {

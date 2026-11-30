@@ -163,9 +163,11 @@ func (a *App) setWorkingDirectory(dir string) {
 	}
 	assets.SetWorkspace(dir)
 	a.movieGanis = nil
+	a.ganiRevision++
 	a.ensureTilesets()
 	for _, d := range a.docs {
 		if d.Level != nil {
+			d.Level.LoadMembers()
 			d.Level.ReloadTileset()
 		}
 	}

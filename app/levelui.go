@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,15 +111,7 @@ func (a *App) drawMainToolbar(c *ui.Context, r image.Rectangle) {
 		a.saveAsActive()
 	}
 	if addBtn("saveAll", "save-all", "Save All", false) {
-		for _, d := range a.docs {
-			if d.Level != nil && d.Level.Path != "" {
-				_, _ = d.Level.Save()
-			}
-			if d.Gani != nil && d.GaniPath != "" {
-				_, _ = a.saveGaniDoc(d)
-			}
-		}
-		a.status = "Saved all documents"
+		a.saveAll()
 	}
 	addSep()
 	if addBtn("workingDir", "folder", "Set Working Directory", false) {
@@ -622,20 +615,21 @@ func (a *App) drawPaletteGhost(c *ui.Context, window image.Rectangle) {
 	if ed == nil || ed.Tileset == nil {
 		return
 	}
-	cell := 16 * max(1, ed.Zoom)
-	origin := a.canvasRect.Min.Add(image.Pt(ed.PanX, ed.PanY))
-	at := a.paletteDragPos.Sub(origin)
-	tx, ty := int(math.Floor(float64(at.X)/float64(cell))), int(math.Floor(float64(at.Y)/float64(cell)))
+	at := a.paletteDragPos.Sub(a.canvasRect.Min)
+	tx, ty, _ := ed.SelectedTileCoords(at.X, at.Y)
 	ui.WithClip(c.Ops(), a.canvasRect, func() {
-		ui.WithOpacity(c.Ops(), 0.7, func() { drawTiles(c, ed, a.stampTiles(ed), a.paletteSel.Dx(), origin.Add(image.Pt(tx*cell, ty*cell))) })
+		ui.WithOpacity(c.Ops(), 0.7, func() {
+			drawTiles(c, ed, a.stampTiles(ed), a.paletteSel.Dx(), tx, ty, a.canvasRect.Min.Add(image.Pt(ed.PanX, ed.PanY)))
+		})
 	})
 }
 
-func drawTiles(c *ui.Context, ed *level.Editor, tiles []int, w int, at image.Point) {
-	cell := 16 * max(1, ed.Zoom)
+func drawTiles(c *ui.Context, ed *level.Editor, tiles []int, w, x, y int, origin image.Point) {
+	cell := level.Scaled(16, ed.Scale())
 	for i, tile := range tiles {
 		if tile >= 0 {
-			p := at.Add(image.Pt(i%w*cell, i/w*cell))
+			tx, ty := float64(x+i%w), float64(y+i/w)
+			p := origin.Add(ed.SurfacePoint(tx, ty, tx+0.5, ty+0.5))
 			ui.DrawSubImage(c.Ops(), ed.Tileset, ed.TileRect(tile), image.Rectangle{Min: p, Max: p.Add(image.Pt(cell, cell))}, true)
 		}
 	}
@@ -643,7 +637,7 @@ func drawTiles(c *ui.Context, ed *level.Editor, tiles []int, w int, at image.Poi
 
 // stampTiles returns the tile palette selection row by row.
 func (a *App) stampTiles(ed *level.Editor) []int {
-	cols := max(1, ed.Tileset.Bounds().Dx()/16)
+	cols := ed.TileColumns()
 	tiles := make([]int, 0, a.paletteSel.Dx()*a.paletteSel.Dy())
 	for y := range a.paletteSel.Dy() {
 		for x := range a.paletteSel.Dx() {
@@ -653,13 +647,17 @@ func (a *App) stampTiles(ed *level.Editor) []int {
 	return tiles
 }
 
-// startFloatingStamp turns the armed palette selection into a movable selection that is written to the level once released.
+// startFloatingStamp turns the armed palette selection into a floating selection.
 func (a *App) startFloatingStamp(ed *level.Editor, tx, ty int) {
+	a.floatTiles(ed, a.stampTiles(ed), a.paletteSel.Dx(), tx, ty)
+}
+
+// floatTiles shows tiles as a movable, resizable selection that is written to the level once released.
+func (a *App) floatTiles(ed *level.Editor, tiles []int, w, tx, ty int) {
 	a.commitFloatingStamp()
-	a.moveW, a.moveH = a.paletteSel.Dx(), a.paletteSel.Dy()
-	a.moveTiles = a.stampTiles(ed)
+	a.moveTiles, a.moveW, a.moveH, a.resizeOrig = tiles, w, len(tiles)/w, nil
 	a.selection = level.Selection{Active: true, X1: tx, Y1: ty, X2: tx + a.moveW - 1, Y2: ty + a.moveH - 1}
-	a.floatEd, a.stampArmed = ed, false
+	a.floatEd, a.stampArmed, a.pasteActive = ed, false, false
 	a.status = fmt.Sprintf("Placing %dx%d tiles - drag to move, click outside to apply", a.moveW, a.moveH)
 }
 
@@ -692,14 +690,13 @@ func (a *App) drawSelectionTiles(c *ui.Context, canvas image.Rectangle, ed *leve
 		return
 	}
 	x1, y1, _, _ := a.selection.Normalized()
-	z := max(1, ed.Zoom)
 	opacity := float32(0.7)
 	if a.floatEd == ed {
 		opacity = 1
 	}
 	tiles, w := a.selectionTiles()
 	ui.WithOpacity(c.Ops(), opacity, func() {
-		drawTiles(c, ed, tiles, w, canvas.Min.Add(image.Pt(ed.PanX+x1*16*z, ed.PanY+y1*16*z)))
+		drawTiles(c, ed, tiles, w, x1, y1, canvas.Min.Add(image.Pt(ed.PanX, ed.PanY)))
 	})
 }
 
@@ -944,7 +941,7 @@ func (a *App) swapSelectedTiles(ed *level.Editor) {
 	ed.Primary, ed.Secondary = ed.Secondary, ed.Primary
 	ed.Selected = ed.Primary
 	if ed.Tileset != nil {
-		cols := max(1, ed.Tileset.Bounds().Dx()/16)
+		cols := ed.TileColumns()
 		col, row := ed.Primary%cols, ed.Primary/cols
 		a.paletteSel = image.Rect(col, row, col+1, row+1)
 	}
@@ -991,7 +988,7 @@ func (a *App) drawTilesetPalette(c *ui.Context, r image.Rectangle, ed *level.Edi
 	}
 	if info.RightClick {
 		if col, row, ok := tileAt(info.Position); ok {
-			ed.Secondary = row*cols + col
+			ed.Secondary = row*ed.TileColumns() + col
 			a.status = "Secondary tile " + strconv.Itoa(ed.Secondary)
 		}
 	}
@@ -1007,7 +1004,7 @@ func (a *App) drawTilesetPalette(c *ui.Context, r image.Rectangle, ed *level.Edi
 		row0 = clamp(row0, 0, rows-1)
 		row1 = clamp(row1, 0, rows-1)
 		a.paletteSel = image.Rect(col0, row0, col1+1, row1+1)
-		ed.Selected = row0*cols + col0
+		ed.Selected = row0*ed.TileColumns() + col0
 		ed.BrushW = col1 - col0 + 1
 		ed.BrushH = row1 - row0 + 1
 	}
@@ -1030,7 +1027,7 @@ func (a *App) drawTilesetPalette(c *ui.Context, r image.Rectangle, ed *level.Edi
 	}
 	if info.Double {
 		if col, row, ok := tileAt(info.Position); ok {
-			ed.Primary = row*cols + col
+			ed.Primary = row*ed.TileColumns() + col
 			a.paletteSel = image.Rect(col, row, col+1, row+1)
 			a.status = "Primary tile " + strconv.Itoa(ed.Primary)
 		}
@@ -1085,7 +1082,7 @@ func (a *App) drawTilesetPalette(c *ui.Context, r image.Rectangle, ed *level.Edi
 		}
 	}
 	if a.paletteSel.Empty() {
-		col, row := ed.Selected%cols, ed.Selected/cols
+		col, row := ed.Selected%ed.TileColumns(), ed.Selected/ed.TileColumns()
 		a.paletteSel = image.Rect(col, row, col+1, row+1)
 	}
 	if a.tilesetScroll > maxY {
@@ -1270,9 +1267,10 @@ func (a *App) drawBuiltInPanel(c *ui.Context, r image.Rectangle, ed *level.Edito
 				c.TextMid(image.Rect(xs[2], row.Min.Y, xs[2]+2000, row.Max.Y), o.Image, c.Metrics.SmallSize, c.Th.Text, ui.AlignStart)
 			})
 			if info.Clicked {
-				z := max(1, ed.Zoom)
+				z := ed.Scale()
 				a.selectedObject, a.selectedObjects = i, map[int]bool{i: true}
-				ed.PanX, ed.PanY = a.canvasRect.Dx()/2-int(o.X*16)*z, a.canvasRect.Dy()/2-int(o.Y*16)*z
+				at := ed.Placed(o)
+				ed.PanX, ed.PanY = a.canvasRect.Dx()/2-level.Scaled(int(at.X*16), z), a.canvasRect.Dy()/2-level.Scaled(int(at.Y*16), z)
 			}
 			if info.Double && a.active >= 0 && a.active < len(a.docs) {
 				a.openNPCEditor(a.docs[a.active], i)
@@ -1332,7 +1330,7 @@ func (a *App) drawLayersPanel(c *ui.Context, r image.Rectangle, ed *level.Editor
 	a.layersScroll.Clamp(maxScroll)
 	y := content.Min.Y - a.layersScroll.Offset
 	defer a.scrollBar(c, "layersBar", image.Rect(content.Min.X, content.Min.Y, list.Max.X, content.Max.Y), &a.layersScroll.Offset, rowsH)
-	if preview := ed.Bitmap(); a.thumbsFor != preview || len(a.thumbs) != len(ed.Level.Layers) {
+	if preview := (thumbSource{ed, ed.Revision()}); a.thumbsFor != preview || len(a.thumbs) != len(ed.Level.Layers) {
 		a.thumbsFor, a.thumbs = preview, a.thumbs[:0]
 		for i := range ed.Level.Layers {
 			a.thumbs = append(a.thumbs, paint.NewImageOp(ed.LayerThumb(i)))
@@ -1488,7 +1486,7 @@ func (a *App) placeBuiltin(ed *level.Editor, id string, x, y int) {
 	}
 	ed.Snapshot()
 	for i := len(ed.Level.Objects) - 1; i >= 0; i-- {
-		if image.Pt(x*16, y*16).In(level.ObjectBounds(ed.Level.Objects[i]).Add(image.Pt(int(ed.Level.Objects[i].X*16), int(ed.Level.Objects[i].Y*16)))) {
+		if at := ed.Placed(ed.Level.Objects[i]); image.Pt(x*16, y*16).In(level.ObjectBounds(at).Add(image.Pt(int(at.X*16), int(at.Y*16)))) {
 			ed.Level.Objects = append(ed.Level.Objects[:i], ed.Level.Objects[i+1:]...)
 			break
 		}
@@ -1511,14 +1509,13 @@ func (a *App) placeBuiltin(ed *level.Editor, id string, x, y int) {
 	}
 }
 
-func objectScreenRect(ed *level.Editor, o levelfmt.Object, r image.Rectangle, z int) image.Rectangle {
-	b := objectPixelBounds(o)
-	return image.Rect(b.Min.X*z, b.Min.Y*z, b.Max.X*z, b.Max.Y*z).Add(ed.ObjectOrigin(o, r, z))
+func objectScreenRect(ed *level.Editor, o levelfmt.Object, r image.Rectangle, z float64) image.Rectangle {
+	return level.ScaledRect(objectPixelBounds(o), z).Add(ed.ObjectOrigin(o, r, z))
 }
 
 func drawObjectHighlight(c *ui.Context, ed *level.Editor, o levelfmt.Object, canvas image.Rectangle) {
-	z := max(1, ed.Zoom)
-	area := objectScreenRect(ed, o, canvas, z)
+	z := ed.Scale()
+	area, cell := objectScreenRect(ed, o, canvas, z), level.Scaled(16, z)
 	stroke, fill := color.NRGBA{R: 255, G: 105, B: 180, A: 255}, color.NRGBA{R: 255, G: 105, B: 180, A: 89}
 	switch o.Type {
 	case levelfmt.ObjSign:
@@ -1533,7 +1530,7 @@ func drawObjectHighlight(c *ui.Context, ed *level.Editor, o levelfmt.Object, can
 	if sh := parseNPCShape(o.Code); o.Type == levelfmt.ObjNPC && sh.kind == 2 {
 		for i, v := range sh.tiles {
 			if v != 0 && sh.w > 0 {
-				mark(image.Rect(0, 0, 16*z, 16*z).Add(area.Min).Add(image.Pt(i%sh.w*16*z, i/sh.w*16*z)))
+				mark(image.Rect(0, 0, cell, cell).Add(area.Min).Add(image.Pt(i%sh.w*cell, i/sh.w*cell)))
 			}
 		}
 		return
@@ -1549,10 +1546,11 @@ func drawObjectHighlight(c *ui.Context, ed *level.Editor, o levelfmt.Object, can
 	}
 }
 
-func (a *App) objectIndexAt(ed *level.Editor, p image.Point, r image.Rectangle, z int) int {
-	best := -1
+func (a *App) objectIndexAt(ed *level.Editor, p image.Point, r image.Rectangle, z float64) int {
+	reach, past := level.Scaled(2048, z), level.Scaled(128, z)
+	best, near := -1, image.Rect(p.X-reach, p.Y-reach, p.X+past+1, p.Y+past+1)
 	for i := len(ed.Level.Objects) - 1; i >= 0; i-- {
-		if p.In(objectScreenRect(ed, ed.Level.Objects[i], r, z)) && (best < 0 || objectRank(ed.Level.Objects[i].Type) < objectRank(ed.Level.Objects[best].Type)) {
+		if ed.ObjectOrigin(ed.Level.Objects[i], r, z).In(near) && p.In(objectScreenRect(ed, ed.Level.Objects[i], r, z)) && (best < 0 || objectRank(ed.Level.Objects[i].Type) < objectRank(ed.Level.Objects[best].Type)) {
 			best = i
 		}
 	}
@@ -1561,8 +1559,7 @@ func (a *App) objectIndexAt(ed *level.Editor, p image.Point, r image.Rectangle, 
 
 // objectDragPoint is the pointer in level tiles, floored to whole tiles when snap is on.
 func (a *App) objectDragPoint(ed *level.Editor, p image.Point) (float64, float64) {
-	z := max(1, ed.Zoom)
-	x, y := float64(p.X-ed.PanX)/float64(16*z), float64(p.Y-ed.PanY)/float64(16*z)
+	x, y := ed.LevelPoint(p.X, p.Y)
 	if ed.Snap {
 		x, y = math.Floor(x), math.Floor(y)
 	}
@@ -1582,7 +1579,7 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 	if bypass {
 		a.stepPlay(c, ed)
 		defer func(x, y int) { ed.PanX, ed.PanY = x, y }(ed.PanX, ed.PanY)
-		ed.PanX, ed.PanY = canvas.Dx()/2-int(a.playX)*max(1, ed.Zoom), canvas.Dy()/2-int(a.playY)*max(1, ed.Zoom)
+		ed.PanX, ed.PanY = canvas.Dx()/2-level.Scaled(int(a.playX), ed.Scale()), canvas.Dy()/2-level.Scaled(int(a.playY), ed.Scale())
 	}
 	ui.Fill(c.Ops(), canvas, a.voidColor)
 
@@ -1643,7 +1640,7 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 		if ok {
 			a.hoverTileX, a.hoverTileY = tx, ty
 			a.canvasConsumed = false
-			if a.stampArmed && (ed.Tool != level.ToolSelect || ed.Tileset != nil && !a.grabsSelection(ed, info.Position, tx, ty) && a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Zoom) < 0) {
+			if a.stampArmed && (ed.Tool != level.ToolSelect || ed.Tileset != nil && !a.grabsSelection(ed, info.Position, tx, ty) && a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Scale()) < 0) {
 				if ed.Tool == level.ToolSelect {
 					a.startFloatingStamp(ed, tx, ty)
 				} else {
@@ -1660,7 +1657,7 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 				a.canvasConsumed, a.placedPress = true, true
 			} else if ed.Tool == level.ToolSelect && info.Started {
 				abs := info.Position.Add(canvas.Min)
-				if idx := a.objectIndexAt(ed, abs, canvas, ed.Zoom); idx >= 0 {
+				if idx := a.objectIndexAt(ed, abs, canvas, ed.Scale()); idx >= 0 {
 					kept := true
 					if info.Shift || info.Ctrl {
 						if a.selectedObjects == nil {
@@ -1703,7 +1700,7 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 					a.selectedObject = -1
 					a.selectedObjects = nil
 					if len(ed.Level.Objects) > 0 {
-						a.status = fmt.Sprintf("no object at %v rect %v", abs, objectScreenRect(ed, ed.Level.Objects[0], canvas, ed.Zoom))
+						a.status = fmt.Sprintf("no object at %v rect %v", abs, objectScreenRect(ed, ed.Level.Objects[0], canvas, ed.Scale()))
 					}
 				}
 			}
@@ -1889,7 +1886,7 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 		a.canvasConsumed = false
 	}
 	if info.Double {
-		if idx := a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Zoom); idx >= 0 {
+		if idx := a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Scale()); idx >= 0 {
 			a.objDragActive, a.objDragStart, a.selecting, a.pendingSel = false, nil, false, false
 			a.selectedObject, a.selectedObjects = idx, map[int]bool{idx: true}
 			if ed.Level.Objects[idx].Type == levelfmt.ObjNPC {
@@ -1989,53 +1986,43 @@ func (a *App) drawCanvas(c *ui.Context, r image.Rectangle, ed *level.Editor) {
 	if bypass {
 		func() {
 			defer clip.Rect(canvas).Push(c.Ops()).Pop()
-			a.drawPlayPlayer(c, canvas, ed, max(1, ed.Zoom))
-			a.drawPlayEffects(c, canvas, ed, max(1, ed.Zoom))
-			a.drawPlayStatus(c, canvas, ed, max(1, ed.Zoom))
+			a.drawPlayPlayer(c, canvas, ed, ed.Scale())
+			a.drawPlayEffects(c, canvas, ed, ed.Scale())
+			a.drawPlayStatus(c, canvas, ed, ed.Scale())
 		}()
 	}
 	selObjects := a.selectedObjects
 	if len(selObjects) == 0 && a.selectedObject >= 0 {
 		selObjects = map[int]bool{a.selectedObject: true}
 	}
-	for idx := range selObjects {
-		if idx < 0 || idx >= len(ed.Level.Objects) {
-			continue
+	ui.WithClip(c.Ops(), canvas, func() {
+		for idx := range selObjects {
+			if idx >= 0 && idx < len(ed.Level.Objects) {
+				drawObjectHighlight(c, ed, ed.Level.Objects[idx], canvas)
+			}
 		}
-		drawObjectHighlight(c, ed, ed.Level.Objects[idx], canvas)
-	}
+	})
 	if a.pendingBuiltin != "" && a.hoverTileOK {
 		if o, ok := a.pendingObject(a.pendingBuiltin, a.hoverTileX, a.hoverTileY); ok {
 			ui.WithClip(c.Ops(), canvas, func() {
 				ui.WithOpacity(c.Ops(), 0.6, func() {
-					level.DrawObject(c, ed.ObjectOrigin(o, canvas, max(1, ed.Zoom)), o, max(1, ed.Zoom), level.RenderOptions{ShowLinks: true, ShowSigns: true, ShowNPCs: true, ShowPlaceholders: true, NickSize: a.nickFontSize, ChatSize: a.chatFontSize})
+					level.DrawObject(c, ed.ObjectOrigin(o, canvas, ed.Scale()), o, ed.Scale(), level.RenderOptions{ShowLinks: true, ShowSigns: true, ShowNPCs: true, ShowPlaceholders: true, NickSize: a.nickFontSize, ChatSize: a.chatFontSize})
 				})
 			})
 		}
 	}
 	if lp := a.linkPick; lp != nil && lp.drag && a.active >= 0 && a.active < len(a.docs) && lp.owner == a.docs[a.active] {
-		a.drawLinkDrag(c, canvas, ed, lp)
+		ui.WithClip(c.Ops(), canvas, func() { a.drawLinkDrag(c, canvas, ed, lp) })
 	}
 	if a.pasteActive && a.clipboard != nil && ed.Tileset != nil {
 		clip := a.clipboard
 		px, py := a.hoverTileX, a.hoverTileY
-		z := max(1, ed.Zoom)
+		z := ed.Scale()
 		ui.WithClip(c.Ops(), canvas, func() {
-			for y := 0; y < clip.h; y++ {
-				for x := 0; x < clip.w; x++ {
-					idx := clip.layers[0][y*clip.w+x]
-					if idx < 0 {
-						continue
-					}
-					src := ed.TileRect(idx)
-					dx := canvas.Min.X + ed.PanX + (px+x)*16*z
-					dy := canvas.Min.Y + ed.PanY + (py+y)*16*z
-					ui.DrawSubImage(c.Ops(), ed.Tileset, src, image.Rect(dx, dy, dx+16*z, dy+16*z), true)
-				}
-			}
-			dx := canvas.Min.X + ed.PanX + px*16*z
-			dy := canvas.Min.Y + ed.PanY + py*16*z
-			ui.Stroke(c.Ops(), image.Rect(dx, dy, dx+clip.w*16*z, dy+clip.h*16*z), max(1, z/2), color.NRGBA{R: 0, G: 255, B: 0, A: 220})
+			origin := canvas.Min.Add(image.Pt(ed.PanX, ed.PanY))
+			drawTiles(c, ed, clip.layers[0], clip.w, px, py, origin)
+			at := origin.Add(ed.SurfacePoint(float64(px), float64(py), float64(px)+0.5, float64(py)+0.5))
+			ui.Stroke(c.Ops(), image.Rectangle{Min: at, Max: at.Add(image.Pt(clip.w*level.Scaled(16, z), clip.h*level.Scaled(16, z)))}, max(1, int(z/2)), color.NRGBA{R: 0, G: 255, B: 0, A: 220})
 		})
 	}
 
@@ -2121,10 +2108,10 @@ func (a *App) drawCanvasControls(c *ui.Context, r image.Rectangle, ed *level.Edi
 	// Zoom slider.
 	zr := image.Rect(r.Min.X+367, r.Min.Y+12, r.Min.X+496, r.Min.Y+20)
 	ui.MarkRect("level.control:zoom", zr)
-	z := c.Slider(&a.zoomSlider, zr, float64(ed.Zoom-1), 0, 7)
-	ed.Zoom = 1 + int(math.Round(z))
+	z := c.Slider(&a.zoomSlider, zr, float64(level.ZoomIndex(ed.Scale())), 0, float64(len(level.Zooms)-1))
+	ed.Zoom = level.Zooms[int(math.Round(z))]
 	ui.MarkRect("level.control:zoomLabel", image.Rect(r.Min.X+505, y, r.Min.X+520, y+18))
-	c.TextMid(image.Rect(r.Min.X+505, y, r.Min.X+520, y+18), fmt.Sprintf("%dx", ed.Zoom), c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
+	c.TextMid(image.Rect(r.Min.X+505, y, r.Min.X+560, y+18), fmt.Sprintf("%gx", ed.Zoom), c.Metrics.BodySize, c.Th.Text, ui.AlignStart)
 }
 
 func (a *App) drawStatusBar(c *ui.Context, r image.Rectangle, ed *level.Editor) {
@@ -2135,7 +2122,7 @@ func (a *App) drawStatusBar(c *ui.Context, r image.Rectangle, ed *level.Editor) 
 		"Mouse: " + fmtPoint(a.hoverTileX, a.hoverTileY),
 		"Tile: " + strconv.Itoa(ed.Selected),
 		"Selection: " + selectionText(a.selection),
-		fmt.Sprintf("Zoom: %d00%%", ed.Zoom),
+		fmt.Sprintf("Zoom: %g%%", ed.Scale()*100),
 	}
 	x := r.Min.X + 8
 	size := c.Metrics.BodySize
@@ -2219,11 +2206,9 @@ func (a *App) deleteSelection() {
 }
 
 type tileClip struct {
-	w, h    int
-	ox, oy  int
-	layer   int
-	layers  [][]int
-	objects []levelfmt.Object
+	w, h   int
+	layer  int
+	layers [][]int
 }
 
 func (a *App) copySelection(cut bool) {
@@ -2271,22 +2256,22 @@ func (a *App) copySelection(cut bool) {
 	}
 	x1, y1, x2, y2 := a.selection.Normalized()
 	w, h := x2-x1+1, y2-y1+1
-	clip := &tileClip{w: w, h: h, ox: x1, oy: y1, layer: ed.Layer}
+	clip := &tileClip{w: w, h: h, layer: ed.Layer}
 	tiles := make([]int, w*h)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			tiles[y*w+x] = ed.Level.GetTile(ed.Layer, x1+x, y1+y)
 		}
 	}
-	clip.layers = append(clip.layers, tiles)
-	for _, o := range ed.Level.Objects {
-		ox, oy := int(o.X), int(o.Y)
-		if ox >= x1 && ox <= x2 && oy >= y1 && oy <= y2 {
-			clip.objects = append(clip.objects, o)
-		}
+	if a.floatEd == ed && a.moveTiles != nil {
+		clip.w, clip.h, tiles = a.moveW, a.moveH, slices.Clone(a.moveTiles)
 	}
+	clip.layers = append(clip.layers, tiles)
 	a.clipboard = clip
-	if cut {
+	if cut && a.floatEd == ed {
+		a.cancelFloatingStamp()
+		a.status = "Cut selection"
+	} else if cut {
 		ed.Snapshot()
 		fill := ed.Primary
 		if fill < 0 {
@@ -2401,7 +2386,7 @@ func (a *App) levelCanvasCursor(ed *level.Editor, canvas image.Rectangle, info u
 				return pointer.CursorAllScroll
 			}
 		}
-		if a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Zoom) >= 0 {
+		if a.objectIndexAt(ed, info.Position.Add(canvas.Min), canvas, ed.Scale()) >= 0 {
 			return pointer.CursorPointer
 		}
 	}
@@ -2413,8 +2398,8 @@ func (a *App) selectionHandleAt(ed *level.Editor, relX, relY int) int {
 		return 0
 	}
 	x1, y1, x2, y2 := a.selection.Normalized()
-	z := max(1, ed.Zoom)
-	tw, th := 16*z, 16*z
+	tw := level.Scaled(16, ed.Scale())
+	th := tw
 	sx := float64(x1*tw + ed.PanX)
 	sy := float64(y1*th + ed.PanY)
 	ex := float64((x2+1)*tw + ed.PanX)
@@ -2495,8 +2480,12 @@ func (a *App) pasteSelection() {
 	if a.clipboard == nil {
 		return
 	}
-	a.pasteActive = true
-	a.status = "Pasting selection"
+	tx, ty := a.hoverTileX, a.hoverTileY
+	if !a.hoverTileOK {
+		tx, ty, _ = ed.SelectedTileCoords(a.canvasRect.Dx()/2, a.canvasRect.Dy()/2)
+	}
+	ed.Tool, a.selectedObject, a.selectedObjects = level.ToolSelect, -1, nil
+	a.floatTiles(ed, slices.Clone(a.clipboard.layers[0]), a.clipboard.w, tx, ty)
 }
 
 func (a *App) commitPaste(ed *level.Editor, px, py int) {
@@ -2512,12 +2501,6 @@ func (a *App) commitPaste(ed *level.Editor, px, py int) {
 				ed.PlaceTile(px+x, py+y, tiles[y*clip.w+x])
 			}
 		}
-	}
-	for _, o := range clip.objects {
-		no := o
-		no.X = float64(px) + (o.X - float64(clip.ox))
-		no.Y = float64(py) + (o.Y - float64(clip.oy))
-		ed.Level.AddObject(no)
 	}
 	ed.Dirty = true
 	ed.Touch()
@@ -2560,6 +2543,26 @@ func (a *App) saveActive() {
 		return
 	}
 	a.status = "Saved " + ed.Name
+	a.syncDocTitles()
+}
+
+func (a *App) saveAll() {
+	var failed []string
+	for _, d := range a.docs {
+		var err error
+		if d.Level != nil && d.Level.Path != "" {
+			_, err = d.Level.Save()
+		} else if d.Gani != nil && d.GaniPath != "" {
+			_, err = a.saveGaniDoc(d)
+		}
+		if err != nil {
+			failed = append(failed, err.Error())
+		}
+	}
+	a.status = "Saved all documents"
+	if len(failed) > 0 {
+		a.status = "Save failed: " + strings.Join(failed, "; ")
+	}
 	a.syncDocTitles()
 }
 
@@ -2612,7 +2615,7 @@ func (a *App) exportNPC() {
 	if a.selection.Active {
 		x1, y1, x2, y2 := a.selection.Normalized()
 		for i, o := range ed.Level.Objects {
-			if o.Type == levelfmt.ObjNPC && int(o.X) >= x1 && int(o.X) <= x2 && int(o.Y) >= y1 && int(o.Y) <= y2 {
+			if at := ed.Placed(o); o.Type == levelfmt.ObjNPC && int(at.X) >= x1 && int(at.X) <= x2 && int(at.Y) >= y1 && int(at.Y) <= y2 {
 				idx = i
 				break
 			}

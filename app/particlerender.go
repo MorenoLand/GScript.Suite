@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/gif"
@@ -144,9 +145,70 @@ func insidePolygon(points []float64, x, y float64) (inside bool) {
 	return inside
 }
 
+type particleScaled struct {
+	tex   *image.RGBA
+	scale uint32
+}
+
+var particleScaledTexels = map[particleScaled][]uint32{}
+
+func particleTexels(tex *image.RGBA, scale uint32) []uint32 {
+	key := particleScaled{tex, scale}
+	if texels := particleScaledTexels[key]; texels != nil {
+		return texels
+	}
+	texels := make([]uint32, 0, tex.Rect.Dx()*tex.Rect.Dy())
+	for y := range tex.Rect.Dy() {
+		for x := range tex.Rect.Dx() {
+			c := tex.Pix[y*tex.Stride+x*4:]
+			texels = append(texels, binary.LittleEndian.Uint32([]byte{byte(uint32(c[0]) * scale / 255), byte(uint32(c[1]) * scale / 255), byte(uint32(c[2]) * scale / 255), byte(uint32(c[3]) * scale / 255)}))
+		}
+	}
+	if len(particleScaledTexels) > 2048 {
+		clear(particleScaledTexels)
+	}
+	particleScaledTexels[key] = texels
+	return texels
+}
+
+// addParticleSprite additively paints an unrotated sprite into area, adding all four channels of a pixel at once with saturation.
+func addParticleSprite(img *image.RGBA, texels []uint32, size image.Point, cx, cy, zx, zy float64, area image.Rectangle, columns []int) []int {
+	halfW, halfH, start := float64(size.X)/2, float64(size.Y)/2, 0
+	columns = columns[:0]
+	for x := area.Min.X; x < area.Max.X; x++ {
+		if u := (float64(x) + 0.5 - cx) / zx; u >= -halfW && u < halfW {
+			if len(columns) == 0 {
+				start = x
+			}
+			columns = append(columns, min(int(u+halfW), size.X-1))
+		}
+	}
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		v := (float64(y) + 0.5 - cy) / zy
+		if v < -halfH || v >= halfH {
+			continue
+		}
+		source := texels[min(int(v+halfH), size.Y-1)*size.X:][:size.X]
+		row := img.Pix[y*img.Stride+start*4:][:len(columns)*4]
+		for i, column := range columns {
+			s := source[column]
+			if s == 0 {
+				continue
+			}
+			pixel := row[i*4 : i*4+4 : i*4+4]
+			d := binary.LittleEndian.Uint32(pixel)
+			sum := (d&0x7f7f7f7f + s&0x7f7f7f7f) ^ ((d ^ s) & 0x80808080)
+			over := (d&s | (d|s)&^sum) & 0x80808080
+			binary.LittleEndian.PutUint32(pixel, sum|over>>7*0xff)
+		}
+	}
+	return columns
+}
+
 // drawParticles paints a system with its emitter coordinates starting at the given pixel and scaled by view.
 func drawParticles(img *image.RGBA, system *particle.System, originX, originY, view float64) {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
+	var columns []int
 	system.Each(func(pt *particle.Particle, single bool) {
 		unit := func(v float64) float64 {
 			if single {
@@ -163,6 +225,7 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 		cx, cy, angle := originX+pt.X*16*view, originY+(pt.Y-pt.Z)*16*view, -pt.CurRotation
 		var x0, y0, x1, y1 float64
 		var sample func(u, v float64) color.RGBA
+		var tex *image.RGBA
 		solid := color.RGBA{uint8(255 * red), uint8(255 * green), uint8(255 * blue), 255}
 		if source := particleImage(pt.Image); source != nil {
 			b := source.Bounds()
@@ -175,8 +238,7 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 					return color.RGBA{uint8(float64(c.R) * red), uint8(float64(c.G) * green), uint8(float64(c.B) * blue), c.A}
 				}
 			} else {
-				tinted := particleTinted(source, pt.Image, red, green, blue, 1)
-				sample = func(u, v float64) color.RGBA { return tinted.RGBAAt(int(u-x0), int(v-y0)) }
+				tex = particleTinted(source, pt.Image, red, green, blue, 1)
 			}
 		} else if len(pt.Polygon) >= 6 {
 			for i := 0; i+1 < len(pt.Polygon); i += 2 {
@@ -206,19 +268,44 @@ func drawParticles(img *image.RGBA, system *particle.System, originX, originY, v
 			left, top, right, bottom = min(left, px), min(top, py), max(right, px), max(bottom, py)
 		}
 		scale := uint32(math.Round(alpha * 255))
-		for y := max(0, int(math.Floor(top))); y < min(h, int(math.Ceil(bottom))); y++ {
-			for x := max(0, int(math.Floor(left))); x < min(w, int(math.Ceil(right))); x++ {
-				dx, dy := float64(x)+0.5-cx, float64(y)+0.5-cy
-				u, v := (dx*cosA+dy*sinA)/zx, (-dx*sinA+dy*cosA)/zy
+		additive := (pt.Mode > 0 && pt.Mode < 1) || pt.Mode == 3 || (pt.Mode == 0 && pt.CurAlpha > 0)
+		ux, uy, vx, vy := cosA/zx, sinA/zx, -sinA/zy, cosA/zy
+		first, last := max(0, int(math.Floor(left))), min(w, int(math.Ceil(right)))
+		from, to := max(0, int(math.Floor(top))), min(h, int(math.Ceil(bottom)))
+		if additive && tex != nil && angle == 0 {
+			columns = addParticleSprite(img, particleTexels(tex, scale), tex.Rect.Size(), cx, cy, zx, zy, image.Rect(first, from, last, to), columns)
+			return
+		}
+		for y := from; y < to; y++ {
+			dy := float64(y) + 0.5 - cy
+			rowU, rowV, row := dy*uy, dy*vy, img.Pix[y*img.Stride:y*img.Stride+w*4]
+			for x := first; x < last; x++ {
+				dx := float64(x) + 0.5 - cx
+				u, v := dx*ux+rowU, dx*vx+rowV
 				if u < x0 || u >= x1 || v < y0 || v >= y1 {
 					continue
 				}
-				c := sample(u, v)
+				dst := row[x*4 : x*4+4 : x*4+4]
+				if additive && binary.LittleEndian.Uint32(dst) == math.MaxUint32 {
+					continue
+				}
+				var c color.RGBA
+				if tex != nil {
+					i := min(int(v-y0), tex.Rect.Dy()-1)*tex.Stride + min(int(u-x0), tex.Rect.Dx()-1)*4
+					t := tex.Pix[i : i+4 : i+4]
+					c = color.RGBA{t[0], t[1], t[2], t[3]}
+				} else {
+					c = sample(u, v)
+				}
 				if c.A == 0 {
 					continue
 				}
-				src := [4]byte{byte(uint32(c.R) * scale / 255), byte(uint32(c.G) * scale / 255), byte(uint32(c.B) * scale / 255), byte(uint32(c.A) * scale / 255)}
-				blendParticlePixel(img.Pix[y*img.Stride+x*4:y*img.Stride+x*4+4], src[:], pt.Mode, pt.CurAlpha)
+				r, g, b, a := uint32(c.R)*scale/255, uint32(c.G)*scale/255, uint32(c.B)*scale/255, uint32(c.A)*scale/255
+				if additive {
+					dst[0], dst[1], dst[2], dst[3] = byte(min(uint32(dst[0])+r, 255)), byte(min(uint32(dst[1])+g, 255)), byte(min(uint32(dst[2])+b, 255)), byte(min(uint32(dst[3])+a, 255))
+				} else {
+					blendParticlePixel(dst, []byte{byte(r), byte(g), byte(b), byte(a)}, pt.Mode)
+				}
 			}
 		}
 	})

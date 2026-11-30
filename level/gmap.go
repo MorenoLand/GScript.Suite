@@ -1,10 +1,13 @@
 package level
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/MorenoLand/GScript.Suite2/assets"
 	"github.com/MorenoLand/GScript.Suite2/fsutil"
 	"github.com/MorenoLand/GScript.Suite2/levelfmt"
 )
@@ -17,6 +20,8 @@ type GMapCell struct {
 	Name  string
 	X, Y  int
 	Level *levelfmt.Level
+	path  string
+	saved []byte
 }
 
 // File is the file name the member is stored under.
@@ -52,9 +57,21 @@ func newGMapLevel(gm *levelfmt.GMap) (*levelfmt.Level, []GMapCell) {
 	return lv, cells
 }
 
-func (e *Editor) loadMembers(dir string) {
+// LoadMembers reads the member levels not loaded yet from beside the gmap, or else by file name from the working folder.
+func (e *Editor) LoadMembers() {
+	if e.GMap == nil || e.Path == "" {
+		return
+	}
+	found := map[string]string{}
+	loaded := func(m GMapCell) bool { return m.Level != nil }
+	fresh := !slices.ContainsFunc(e.Members, loaded)
 	e.merge(func(m GMapCell) *levelfmt.Level {
-		path := filepath.Join(dir, m.File())
+		path := filepath.Join(filepath.Dir(e.Path), m.File())
+		if _, err := os.Stat(path); err != nil {
+			if indexed, ok := assets.FindWorkspaceFile(m.File()); ok {
+				path = indexed
+			}
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil
@@ -63,8 +80,21 @@ func (e *Editor) loadMembers(dir string) {
 		if err != nil {
 			return nil
 		}
+		found[m.Name] = path
 		return sub
 	})
+	if i := slices.IndexFunc(e.Members, loaded); fresh && i >= 0 && e.GMap.Tileset() == "" && !e.GMap.HasTerrain {
+		if sub := e.Members[i].Level; sub.TilesetName != e.TilesetName {
+			e.TilesetName, e.Level.TilesetName, e.TilesetType, e.Level.TilesetType = sub.TilesetName, sub.TilesetName, sub.TilesetType, sub.TilesetType
+			e.loadTileset()
+		}
+	}
+	for i := range e.Members {
+		if m := &e.Members[i]; found[m.Name] != "" {
+			m.path, m.saved = found[m.Name], e.Member(i).Encode()
+		}
+	}
+	e.source = e.Path
 }
 
 // NewGMap opens a gmap whose member levels come from load instead of files beside it.
@@ -81,6 +111,9 @@ func NewGMap(text []byte, name string, load func(GMapCell) *levelfmt.Level) (*Ed
 func (e *Editor) merge(load func(GMapCell) *levelfmt.Level) {
 	for i := range e.Members {
 		m := &e.Members[i]
+		if m.Level != nil {
+			continue
+		}
 		sub := load(*m)
 		if sub == nil {
 			continue
@@ -97,6 +130,7 @@ func (e *Editor) merge(load func(GMapCell) *levelfmt.Level) {
 		}
 		for _, o := range sub.Objects {
 			o.X, o.Y = o.X+float64(m.X*MemberSize), o.Y+float64(m.Y*MemberSize)
+			o.Home, o.HomeX, o.HomeY = i+1, o.X, o.Y
 			e.Level.AddObject(o)
 		}
 	}
@@ -121,7 +155,7 @@ func (e *Editor) Member(index int) *levelfmt.Level {
 		}
 	}
 	for _, o := range e.Level.Objects {
-		if o.X >= float64(ox) && o.X < float64(ox+MemberSize) && o.Y >= float64(oy) && o.Y < float64(oy+MemberSize) {
+		if e.owner(o) == index {
 			o.X, o.Y = o.X-float64(ox), o.Y-float64(oy)
 			sub.AddObject(o)
 		}
@@ -129,18 +163,44 @@ func (e *Editor) Member(index int) *levelfmt.Level {
 	return &sub
 }
 
-func (e *Editor) saveGMap() ([]byte, error) {
+// owner is the member an object saves into: where it was loaded from until moved, then the member under it.
+func (e *Editor) owner(o levelfmt.Object) int {
+	if o.Home > 0 && o.X == o.HomeX && o.Y == o.HomeY {
+		return o.Home - 1
+	}
 	for i, m := range e.Members {
-		if sub := e.Member(i); sub != nil {
-			if err := fsutil.WriteFile(filepath.Join(filepath.Dir(e.Path), m.File()), sub.Encode()); err != nil {
-				return nil, err
-			}
+		if x, y := o.X-float64(m.X*MemberSize), o.Y-float64(m.Y*MemberSize); m.Level != nil && x >= 0 && x < MemberSize && y >= 0 && y < MemberSize {
+			return i
 		}
 	}
-	data := e.GMap.SaveText()
-	if err := fsutil.WriteFile(e.Path, data); err != nil {
-		return nil, err
+	return o.Home - 1
+}
+
+func (e *Editor) saveGMap() ([]byte, error) {
+	members := slices.Clone(e.Members)
+	for i := range members {
+		m, sub := &members[i], e.Member(i)
+		if sub == nil {
+			continue
+		}
+		data, target := sub.Encode(), filepath.Join(filepath.Dir(e.Path), m.File())
+		if e.Path == e.source && m.path != "" {
+			if bytes.Equal(data, m.saved) {
+				continue
+			}
+			target = m.path
+		}
+		if err := fsutil.WriteFile(target, data); err != nil {
+			return nil, err
+		}
+		m.path, m.saved = target, data
 	}
-	e.Dirty = false
+	data := e.GMap.SaveText()
+	if old, err := os.ReadFile(e.Path); err != nil || !bytes.Equal(old, data) {
+		if err := fsutil.WriteFile(e.Path, data); err != nil {
+			return nil, err
+		}
+	}
+	e.Members, e.source, e.Dirty = members, e.Path, false
 	return data, nil
 }

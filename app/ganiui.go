@@ -17,10 +17,12 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/MorenoLand/GScript.Suite2/assets"
 	"github.com/MorenoLand/GScript.Suite2/audio"
 	"github.com/MorenoLand/GScript.Suite2/gani"
+	"github.com/MorenoLand/GScript.Suite2/theme"
 	"github.com/MorenoLand/GScript.Suite2/ui"
 )
 
@@ -49,6 +51,8 @@ type ganiView struct {
 	movieSfx          map[string]bool
 	movieTime         float64
 	timelineFrame     int
+	thumbKey          movieThumbKey
+	thumbs            map[int]op.CallOp
 	frameFieldFrame   int
 	insertSprite      int
 	insertX           int
@@ -955,6 +959,7 @@ func (a *App) drawGaniSprites(c *ui.Context, r image.Rectangle, an *gani.Animati
 }
 
 func (a *App) markGaniDirty(d *Doc) {
+	a.ganiRevision++
 	if d != nil {
 		d.GaniDirty = true
 		d.Title = "*" + strings.TrimPrefix(d.Title, "*")
@@ -1056,6 +1061,7 @@ func (a *App) ganiSpriteAction(an *gani.Animation, gv *ganiView, id string) {
 }
 
 func (a *App) ganiSnapshot(an *gani.Animation, gv *ganiView) {
+	a.ganiRevision++
 	gv.undo = append(gv.undo, an.Clone())
 	gv.undoDesc = append(gv.undoDesc, "Edit")
 	if len(gv.undo) > 100 {
@@ -1989,9 +1995,12 @@ func (a *App) drawGaniTimeline(c *ui.Context, r image.Rectangle, an *gani.Animat
 	if count < 1 {
 		count = 1
 	}
-	totalMs := 0
-	for i := 0; i < count; i++ {
-		totalMs += duration(i)
+	totalMs := count * 50
+	if !movie {
+		totalMs = 0
+		for i := 0; i < count; i++ {
+			totalMs += duration(i)
+		}
 	}
 	u := float64(c.Gtx.Metric.Dp(unit.Dp(1)))
 	ui.Fill(c.Ops(), r, color.NRGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff})
@@ -2149,7 +2158,7 @@ func (a *App) drawGaniTimeline(c *ui.Context, r image.Rectangle, an *gani.Animat
 			fillRoundRect(c, cr, radius, bg)
 			clipR := image.Rect(cr.Min.X+2, cr.Min.Y+int(14*u), cr.Min.X+2+int(w)-int(4*u), cr.Min.Y+cardH-int(16*u))
 			if previews := a.timelinePreviews; previews && movie {
-				a.drawMovieThumb(c, clipR, an, i)
+				a.cachedMovieThumb(c, clipR, an, gv, i)
 			} else if previews {
 				img := gani.RenderImage(an, i, ganiEffectiveDir(an, gv.dir), 1)
 				if b := img.Bounds(); !b.Empty() && b.Dx() > 1 && b.Dy() > 1 && !clipR.Empty() {
@@ -2184,12 +2193,9 @@ func (a *App) drawGaniTimeline(c *ui.Context, r image.Rectangle, an *gani.Animat
 					if keyFrame < 0 || keyFrame >= count {
 						continue
 					}
-					kf := baseX
-					for i := 0; i < keyFrame; i++ {
-						kf += widths[i]
+					if kx := int(math.Round(baseX+float64(keyFrame)*widths[0])) + 3; kx+3 > inner.Min.X && kx < inner.Max.X {
+						ui.Fill(c.Ops(), image.Rect(kx, cardY+2, kx+3, cardY+9), keyColors[itemIndex%len(keyColors)])
 					}
-					kx := int(math.Round(kf)) + 3
-					ui.Fill(c.Ops(), image.Rect(kx, cardY+2, kx+3, cardY+9), keyColors[itemIndex%len(keyColors)])
 				}
 			}
 		}
@@ -2200,14 +2206,32 @@ func (a *App) drawGaniTimeline(c *ui.Context, r image.Rectangle, an *gani.Animat
 		lastLabelRight := -1.0
 		rx := baseX
 		acc := 0
+		labelWidths := map[int]float64{}
 		drawTick := func(x float64, ms int) {
 			xi := int(math.Round(x))
-			ui.Fill(c.Ops(), image.Rect(xi, ruler.Min.Y+int(8*u), xi+1, ruler.Max.Y-1), c.Th.RulerTick)
-			label := fmt.Sprintf("%.3fs", float64(ms)/1000)
+			if xi > inner.Max.X {
+				return
+			}
+			digits := 1
+			for s := ms / 1000; s >= 10; s /= 10 {
+				digits++
+			}
+			width, measured := labelWidths[digits]
+			if !measured {
+				width = float64(c.Fonts.Measure(c.Gtx, fmt.Sprintf("%.3fs", float64(ms)/1000), 11, "Arial", 1<<20, ui.AlignStart).X)
+				labelWidths[digits] = width
+			}
 			labelX := x + 2*u
-			if labelX > lastLabelRight {
-				c.TextFont(image.Rect(int(labelX), ruler.Min.Y+1, inner.Max.X, ruler.Min.Y+int(18*u)), label, 11, "Arial", c.Th.RulerText, ui.AlignStart)
-				lastLabelRight = labelX + float64(c.Fonts.Measure(c.Gtx, label, 11, "Arial", 1<<20, ui.AlignStart).X) + 4*u
+			shown := labelX > lastLabelRight
+			if shown {
+				lastLabelRight = labelX + width + 4*u
+			}
+			if labelX+width < float64(inner.Min.X) {
+				return
+			}
+			ui.Fill(c.Ops(), image.Rect(xi, ruler.Min.Y+int(8*u), xi+1, ruler.Max.Y-1), c.Th.RulerTick)
+			if shown {
+				c.TextFont(image.Rect(int(labelX), ruler.Min.Y+1, inner.Max.X, ruler.Min.Y+int(18*u)), fmt.Sprintf("%.3fs", float64(ms)/1000), 11, "Arial", c.Th.RulerText, ui.AlignStart)
 			}
 		}
 		for i := 0; i < count; i++ {
@@ -2379,6 +2403,36 @@ func fillRoundRect(c *ui.Context, r image.Rectangle, radius int, col color.NRGBA
 	ui.Fill(c.Ops(), r, col)
 }
 
+type movieThumbKey struct {
+	an       *gani.Animation
+	revision int
+	size     image.Point
+	metric   unit.Metric
+	style    theme.Metrics
+	palette  *theme.Palette
+}
+
+// cachedMovieThumb records a frame preview once and replays it until the animation, card size or appearance changes.
+func (a *App) cachedMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animation, gv *ganiView, frame int) {
+	if box.Empty() {
+		return
+	}
+	if key := (movieThumbKey{an, a.ganiRevision, box.Size(), c.Gtx.Metric, c.Metrics, c.Th}); key != gv.thumbKey || gv.thumbs == nil || len(gv.thumbs) >= 512 {
+		gv.thumbKey, gv.thumbs = key, map[int]op.CallOp{}
+	}
+	call, ok := gv.thumbs[frame]
+	if !ok {
+		frameOps := c.Gtx.Ops
+		c.Gtx.Ops = new(op.Ops)
+		macro := op.Record(c.Gtx.Ops)
+		a.drawMovieThumb(c, image.Rectangle{Max: box.Size()}, an, frame)
+		call, c.Gtx.Ops = macro.Stop(), frameOps
+		gv.thumbs[frame] = call
+	}
+	defer op.Offset(box.Min).Push(c.Ops()).Pop()
+	call.Add(c.Ops())
+}
+
 // drawMovieThumb paints a read-only movie frame preview at half scale, like
 // the old canvas timeline previews.
 func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animation, frame int) {
@@ -2396,7 +2450,23 @@ func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animat
 	scale := min(float32(box.Dx()-4)/float32(bounds.Dx()), float32(box.Dy()-4)/float32(bounds.Dy()), 0.75)
 	center := f32.Pt(float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2)
 	offset := center.Sub(f32.Pt(float32(bounds.Min.X+bounds.Max.X)/2, float32(bounds.Min.Y+bounds.Max.Y)/2).Mul(scale))
-	defer op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(offset)).Push(c.Ops()).Pop()
+	at := func(x, y int) image.Point {
+		return image.Pt(int(math.Round(float64(float32(x)*scale+offset.X))), int(math.Round(float64(float32(y)*scale+offset.Y))))
+	}
+	var canvas *image.RGBA
+	paste := func(img image.Image, src, dst image.Rectangle) {
+		if canvas == nil {
+			canvas = image.NewRGBA(image.Rectangle{Max: box.Size()})
+		}
+		xdraw.NearestNeighbor.Scale(canvas, image.Rectangle{Min: at(dst.Min.X, dst.Min.Y), Max: at(dst.Max.X, dst.Max.Y)}.Sub(box.Min), img, src, xdraw.Over, nil)
+	}
+	flush := func() {
+		if canvas != nil {
+			ui.DrawImage(c.Ops(), canvas, box, true)
+			canvas = nil
+		}
+	}
+	defer flush()
 	type thumbItem struct {
 		it     *gani.MovieItem
 		layer  int
@@ -2427,7 +2497,9 @@ func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animat
 		ox, oy := int(ti.dx), int(ti.dy)
 		switch strings.ToUpper(it.Kind) {
 		case "TEXT":
-			a.drawMovieTextItem(c, state, ox, oy, 1)
+			flush()
+			p := at(ox, oy)
+			a.drawMovieTextItem(c, state, p.X, p.Y, 1, float64(scale))
 		case "SPRITE":
 			idx := 0
 			if v, ok := state["sprite #"]; ok {
@@ -2442,7 +2514,7 @@ func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animat
 				continue
 			}
 			src := image.Rect(sp.Left, sp.Top, sp.Left+sp.Width, sp.Top+sp.Height)
-			ui.DrawSubImage(c.Ops(), img, src, image.Rect(ox, oy, ox+sp.Width, oy+sp.Height), true)
+			paste(img, src, image.Rect(ox, oy, ox+sp.Width, oy+sp.Height))
 		case "SOUND":
 		default:
 			name := firstNonEmpty(state["ani"], "idle")
@@ -2453,7 +2525,11 @@ func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animat
 			dir = clamp(dir, 0, 3)
 			sub := a.movieAni(name)
 			if sub == nil {
-				a.drawMovieFallbackActor(c, an, state, frame, ox, oy, dir, 1)
+				a.drawMovieFallbackActor(func(t *gani.Animation, x, y, dir, _ int) {
+					if img, area := gani.RenderFrame(t, 0, dir, 1); !area.Empty() {
+						paste(img, img.Bounds(), area.Add(image.Pt(x, y)))
+					}
+				}, an, state, frame, ox, oy, dir, 1)
 				continue
 			}
 			f := movieSubFrame(it, sub, frame)
@@ -2464,7 +2540,9 @@ func (a *App) drawMovieThumb(c *ui.Context, box image.Rectangle, an *gani.Animat
 				ay = oy - (bb.Min.Y + bb.Dy()/2)
 			}
 			restore := applyMovieDefaults(sub, state)
-			gani.RenderAt(c, ax, ay, sub, f, dir, 1, skip)
+			if img, area := gani.RenderFrame(sub, f, dir, 1, skip); !area.Empty() {
+				paste(img, img.Bounds(), area.Add(image.Pt(ax, ay)))
+			}
 			restore()
 		}
 	}

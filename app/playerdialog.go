@@ -168,8 +168,7 @@ func (a *App) drawPlayerSettings(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			fill = color.NRGBA{R: bg.R + 18, G: bg.G + 18, B: bg.B + 18, A: bg.A}
 		}
-		ui.Fill(c.Ops(), rect, fill)
-		ui.Stroke(c.Ops(), rect, 1, c.Th.Border)
+		ui.Bevel(c.Ops(), rect, fill, fill, info.Pressed && info.Hover)
 		c.TextMid(rect, label, c.Metrics.BodySize, fg, ui.AlignCenter)
 		reg()
 		return info.Clicked

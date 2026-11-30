@@ -97,7 +97,6 @@ func (a *App) mcpSettle(steps int) {
 func (a *App) mcpWalk(direction int, tiles float64) {
 	start, ed := [2]float64{a.playX, a.playY}, a.playingLevel
 	key := []*bool{&a.keyUp, &a.keyLeft, &a.keyDown, &a.keyRight}[direction]
-	a.playSignLock = false
 	still := 0
 	for step := 0; step < int(math.Ceil(tiles*16/(192*mcpPlayStep)))*4+8 && a.playingLevel == ed && still < 4; step++ {
 		x, y := a.playX, a.playY
@@ -138,15 +137,12 @@ func (a *App) mcpPlayAction(action string) string {
 	case action == "grab":
 		a.tryPlayGrab()
 		a.mcpSettle(4)
-		if a.playSignOpen {
-			return "grabbed and is reading a sign"
-		}
 		return "grabbed"
 	case action == "next":
 		if !a.playSignOpen {
 			return "no sign is open"
 		}
-		if a.advancePlaySign(); !a.playSignOpen {
+		if a.advancePlaySign(false); !a.playSignOpen {
 			return "closed the sign"
 		}
 		return "turned the page"

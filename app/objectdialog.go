@@ -246,8 +246,7 @@ func (a *App) drawObjectDialog(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			bg = color.NRGBA{R: uint8(min(255, int(bg.R)+16)), G: uint8(min(255, int(bg.G)+16)), B: uint8(min(255, int(bg.B)+16)), A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, border)
+		ui.Bevel(c.Ops(), br, bg, border, info.Pressed && info.Hover)
 		if ic != nil {
 			tw := c.Fonts.Measure(c.Gtx, label, 12, "chevyray", 1<<20, ui.AlignStart).X
 			x := br.Min.X + (br.Dx()-12-4-tw)/2

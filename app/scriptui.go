@@ -240,7 +240,7 @@ func (a *App) openNPCScriptAt(tx, ty int) bool {
 		if o.Type != levelfmt.ObjNPC {
 			continue
 		}
-		if objectTileMatch(o, tx, ty) {
+		if objectTileMatch(d.Level.Placed(o), tx, ty) {
 			a.openNPCEditor(d, i)
 			return true
 		}

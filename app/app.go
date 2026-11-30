@@ -60,6 +60,11 @@ type Doc struct {
 	Script    *scriptDoc
 }
 
+type thumbSource struct {
+	ed  *level.Editor
+	rev int
+}
+
 // App is the root model.
 type App struct {
 	win          *app.Window
@@ -90,7 +95,7 @@ type App struct {
 	placedPress       bool
 	terrain           terrainDrag
 	perf              perfState
-	thumbsFor         *image.RGBA
+	thumbsFor         thumbSource
 	thumbs            []paint.ImageOp
 	assocStatus       string
 	assocFailed       bool
@@ -300,6 +305,7 @@ type App struct {
 	tool          toolState
 	ganiClipboard *gani.Sprite
 	movieGanis    map[string]*gani.Animation
+	ganiRevision  int
 
 	playMode                          bool
 	playBypass                        bool
@@ -309,9 +315,7 @@ type App struct {
 	playStart                         time.Time
 	playMoving                        bool
 	playNickTimer                     float64
-	playZoom                          int
-	playShowGrid                      bool
-	playSnap                          bool
+	playZoom                          float64
 	playIdle, playWalk                *gani.Animation
 	playAnim                          *gani.Animation
 	playAnimStart                     time.Time
@@ -334,8 +338,9 @@ type App struct {
 	playHiddenType   string
 	playSignLines    []string
 	playSignPage     int
+	playSignTop      int
+	playLetters      image.Image
 	playSignOpen     bool
-	playSignLock     bool
 	playMoveWasDown  bool
 	playTouchTimer   float64
 	playNPCLock      int
@@ -361,8 +366,6 @@ type App struct {
 	levelKeys        map[string]string
 	playLinkActive   map[int]bool
 	playWarpCooldown float64
-	playTouchCount   int
-	playTouchBlocked string
 	ganiScrollDebug  int
 	ganiScrollDebug2 int
 

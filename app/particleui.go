@@ -481,7 +481,12 @@ func (a *App) drawParticleLeft(c *ui.Context, r image.Rectangle, p *particleTool
 	}
 }
 
-var particleTintCache = map[string]*image.RGBA{}
+type particleTint struct {
+	name       string
+	r, g, b, a int
+}
+
+var particleTintCache = map[particleTint]*image.RGBA{}
 
 func particleTinted(img image.Image, name string, r, g, b, a float64) *image.RGBA {
 	clamp01 := func(v float64) float64 {
@@ -494,7 +499,7 @@ func particleTinted(img image.Image, name string, r, g, b, a float64) *image.RGB
 		return v
 	}
 	r, g, b, a = clamp01(r), clamp01(g), clamp01(b), clamp01(a)
-	key := fmt.Sprintf("%s:%.2f:%.2f:%.2f:%.2f", name, r, g, b, a)
+	key := particleTint{name, int(math.Round(r * 100)), int(math.Round(g * 100)), int(math.Round(b * 100)), int(math.Round(a * 100))}
 	if c, ok := particleTintCache[key]; ok {
 		return c
 	}
@@ -511,7 +516,7 @@ func particleTinted(img image.Image, name string, r, g, b, a float64) *image.RGB
 		}
 	}
 	if len(particleTintCache) > 512 {
-		particleTintCache = map[string]*image.RGBA{}
+		particleTintCache = map[particleTint]*image.RGBA{}
 	}
 	particleTintCache[key] = dst
 	return dst
@@ -590,8 +595,9 @@ func renderParticleViewport(p *particleTool, w, h int) *image.RGBA {
 	if bg.A == 0 {
 		bg = particleDefaultBg
 	}
-	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = bg.R, bg.G, bg.B, 255
+	copy(img.Pix, []byte{bg.R, bg.G, bg.B, 255})
+	for n := 4; n < len(img.Pix); n *= 2 {
+		copy(img.Pix[n:], img.Pix[:n])
 	}
 	view := p.zoom
 	if view <= 0 {
@@ -622,27 +628,7 @@ func renderParticleViewport(p *particleTool, w, h int) *image.RGBA {
 	return img
 }
 
-func blendParticlePixel(dst, src []byte, mode, alpha float64) {
-	additive := (mode > 0 && mode < 1) || mode == 3 || (mode == 0 && alpha > 0)
-	if additive {
-		for i := 0; i < 3; i++ {
-			v := int(dst[i]) + int(src[i])
-			if v > 255 {
-				v = 255
-			}
-			dst[i] = uint8(v)
-		}
-		if dst[3] == 255 {
-			dst[3] = 255
-		} else {
-			a := int(dst[3]) + int(src[3])
-			if a > 255 {
-				a = 255
-			}
-			dst[3] = uint8(a)
-		}
-		return
-	}
+func blendParticlePixel(dst, src []byte, mode float64) {
 	sa, da := int(src[3]), int(dst[3])
 	for i := 0; i < 3; i++ {
 		v := int(src[i]) + int(dst[i])*(255-sa)/255

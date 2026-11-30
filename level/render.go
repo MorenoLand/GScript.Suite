@@ -1,8 +1,14 @@
 package level
 
 import (
+	"cmp"
 	"image"
 	"image/color"
+	"slices"
+
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
 	"github.com/MorenoLand/GScript.Suite2/levelfmt"
 	"github.com/MorenoLand/GScript.Suite2/ui"
@@ -32,6 +38,8 @@ type RenderOptions struct {
 	NickSize         int
 	ChatSize         int
 	BelowSelection   func()
+	Actor            func()
+	ActorDepth       float64
 }
 
 // Selection is an inclusive tile rectangle.
@@ -56,25 +64,20 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 	if r.Empty() || ed == nil || ed.Level == nil {
 		return
 	}
-	z := ed.Zoom
-	if z < 1 {
-		z = 1
-	}
+	z := ed.Scale()
+	step := Scaled(16, z)
 	void := c.Th.CanvasVoid
 	if opt.Void.A != 0 {
 		void = opt.Void
 	}
 	ui.WithClip(c.Ops(), r, func() {
 		ui.Fill(c.Ops(), r, void)
-		lw := ed.Level.Width * 16 * z
-		lh := ed.Level.Height * 16 * z
-		levelRect := image.Rect(r.Min.X+ed.PanX, r.Min.Y+ed.PanY, r.Min.X+ed.PanX+lw, r.Min.Y+ed.PanY+lh)
-		ui.Fill(c.Ops(), levelRect, color.NRGBA{R: 0x00, G: 0x64, B: 0x00, A: 255})
+		levelRect := image.Rect(0, 0, ed.Level.Width*step, ed.Level.Height*step).Add(r.Min.Add(image.Pt(ed.PanX, ed.PanY)))
 		if terrain := ed.Terrain(); terrain != nil {
-			minTX := (-ed.PanX) / (16 * z)
-			minTY := (-ed.PanY) / (16 * z)
-			maxTX := (r.Dx() - ed.PanX) / (16 * z)
-			maxTY := (r.Dy() - ed.PanY) / (16 * z)
+			minTX := (-ed.PanX) / step
+			minTY := (-ed.PanY) / step
+			maxTX := (r.Dx() - ed.PanX) / step
+			maxTY := (r.Dy() - ed.PanY) / step
 			if minTX < 0 {
 				minTX = 0
 			}
@@ -94,15 +97,14 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 				}
 			}
 		} else {
-			bitmap := ed.BitmapOp()
-			ui.DrawImageOp(c.Ops(), bitmap, image.Rectangle{Max: bitmap.Size()}, levelRect, !opt.Smooth)
+			ui.Fill(c.Ops(), levelRect, color.NRGBA{R: 0x00, G: 0x64, B: 0x00, A: 255})
+			ed.DrawTiles(c.Ops(), r, levelRect.Min, z, !opt.Smooth)
 		}
 		if opt.PlayFlowers {
 			drawPlayFlowers(c, r, ed, opt.FlowerTime, z, opt.Smooth)
 		}
 
 		if opt.ShowGrid {
-			step := 16 * z
 			if step >= 6 {
 				gridCol := color.NRGBA{R: 160, G: 240, B: 180, A: 50}
 				gx0 := max(r.Min.X, levelRect.Min.X)
@@ -135,8 +137,9 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 		if opt.ShowHover {
 			tx, ty := opt.HoverX, opt.HoverY
 			if tx >= 0 && ty >= 0 && tx < ed.Level.Width && ty < ed.Level.Height {
-				sx := r.Min.X + ed.PanX + tx*16*z
-				sy := r.Min.Y + ed.PanY + ty*16*z
+				corner := ed.SurfacePoint(float64(tx), float64(ty), float64(tx)+0.5, float64(ty)+0.5)
+				sx := r.Min.X + ed.PanX + corner.X
+				sy := r.Min.Y + ed.PanY + corner.Y
 				bw, bh := ed.BrushW, ed.BrushH
 				if bw < 1 {
 					bw = 1
@@ -144,8 +147,8 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 				if bh < 1 {
 					bh = 1
 				}
-				hr := image.Rect(sx, sy, sx+bw*16*z, sy+bh*16*z)
-				ui.Stroke(c.Ops(), hr, max(1, z/2), color.NRGBA{R: 255, G: 255, B: 255, A: 200})
+				hr := image.Rect(sx, sy, sx+bw*step, sy+bh*step)
+				ui.Stroke(c.Ops(), hr, max(1, int(z/2)), color.NRGBA{R: 255, G: 255, B: 255, A: 200})
 			}
 		}
 		if opt.BelowSelection != nil {
@@ -153,19 +156,41 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 		}
 		if opt.Selection != nil && opt.Selection.Active {
 			x1, y1, x2, y2 := opt.Selection.Normalized()
-			sx := r.Min.X + ed.PanX + x1*16*z
-			sy := r.Min.Y + ed.PanY + y1*16*z
-			ex := r.Min.X + ed.PanX + (x2+1)*16*z
-			ey := r.Min.Y + ed.PanY + (y2+1)*16*z
-			sel := image.Rect(sx, sy, ex, ey)
+			origin := r.Min.Add(image.Pt(ed.PanX, ed.PanY))
+			at := func(x, y float64) image.Point { return origin.Add(ed.SurfacePoint(x, y, x, y)) }
+			left, top, right, bottom := float64(x1), float64(y1), float64(x2+1), float64(y2+1)
 			pink := color.NRGBA{R: 255, G: 105, B: 180, A: 255}
-			ui.Fill(c.Ops(), sel, color.NRGBA{R: 255, G: 105, B: 180, A: 64})
-			ui.Stroke(c.Ops(), sel, 1, pink)
+			fill := color.NRGBA{R: 255, G: 105, B: 180, A: 64}
+			if ed.Terrain() == nil {
+				sel := image.Rectangle{Min: at(left, top), Max: at(right, bottom)}
+				ui.Fill(c.Ops(), sel, fill)
+				ui.Stroke(c.Ops(), sel, 1, pink)
+			} else {
+				var path clip.Path
+				path.Begin(c.Ops())
+				path.MoveTo(layout.FPt(at(left, top)))
+				line := func(x, y float64) { path.LineTo(layout.FPt(at(x, y))) }
+				for x := left + 1; x <= right; x++ {
+					line(x, top)
+				}
+				for y := top + 1; y <= bottom; y++ {
+					line(right, y)
+				}
+				for x := right - 1; x >= left; x-- {
+					line(x, bottom)
+				}
+				for y := bottom - 1; y >= top; y-- {
+					line(left, y)
+				}
+				path.Close()
+				outline := path.End()
+				paint.FillShape(c.Ops(), fill, clip.Outline{Path: outline}.Op())
+				paint.FillShape(c.Ops(), pink, clip.Stroke{Path: outline, Width: 1.5}.Op())
+			}
 			if opt.SelectionHandles {
-				hs := max(3*z, 5)
-				mx := (sx + ex) / 2
-				my := (sy + ey) / 2
-				pts := []image.Point{{sx, sy}, {mx, sy}, {ex, sy}, {ex, my}, {ex, ey}, {mx, ey}, {sx, ey}, {sx, my}}
+				hs := max(Scaled(3, z), 5)
+				mx, my := (left+right)/2, (top+bottom)/2
+				pts := []image.Point{at(left, top), at(mx, top), at(right, top), at(right, my), at(right, bottom), at(mx, bottom), at(left, bottom), at(left, my)}
 				for _, p := range pts {
 					hr := image.Rect(p.X-hs/2, p.Y-hs/2, p.X-hs/2+hs, p.Y-hs/2+hs)
 					ui.Fill(c.Ops(), hr, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
@@ -176,10 +201,11 @@ func Render(c *ui.Context, r image.Rectangle, ed *Editor, opt RenderOptions) {
 	})
 }
 
-func drawLayer(c *ui.Context, r image.Rectangle, ed *Editor, layer, minTX, minTY, maxTX, maxTY, z int) {
+func drawLayer(c *ui.Context, r image.Rectangle, ed *Editor, layer, minTX, minTY, maxTX, maxTY int, z float64) {
 	if layer < 0 || layer >= len(ed.Level.Layers) || ed.Tileset == nil {
 		return
 	}
+	step := Scaled(16, z)
 	tiles := ed.Level.Layers[layer].Tiles
 	for ty := minTY; ty <= maxTY; ty++ {
 		for tx := minTX; tx <= maxTX; tx++ {
@@ -197,9 +223,9 @@ func drawLayer(c *ui.Context, r image.Rectangle, ed *Editor, layer, minTX, minTY
 				}
 				src = ed.TileRect(0)
 			}
-			sx := r.Min.X + ed.PanX + tx*16*z
-			sy := r.Min.Y + ed.PanY + ty*16*z
-			dst := image.Rect(sx, sy, sx+16*z, sy+16*z)
+			sx := r.Min.X + ed.PanX + tx*step
+			sy := r.Min.Y + ed.PanY + ty*step
+			dst := image.Rect(sx, sy, sx+step, sy+step)
 			if !dst.Overlaps(r) {
 				continue
 			}
@@ -208,14 +234,15 @@ func drawLayer(c *ui.Context, r image.Rectangle, ed *Editor, layer, minTX, minTY
 	}
 }
 
-func drawPlayFlowers(c *ui.Context, r image.Rectangle, ed *Editor, t float64, z int, smooth bool) {
-	if ed == nil || ed.Tileset == nil || z < 1 {
+func drawPlayFlowers(c *ui.Context, r image.Rectangle, ed *Editor, t, z float64, smooth bool) {
+	if ed == nil || ed.Tileset == nil || z <= 0 {
 		return
 	}
-	minTX := (-ed.PanX) / (16 * z)
-	minTY := (-ed.PanY) / (16 * z)
-	maxTX := (r.Dx() - ed.PanX) / (16 * z)
-	maxTY := (r.Dy() - ed.PanY) / (16 * z)
+	step := Scaled(16, z)
+	minTX := (-ed.PanX) / step
+	minTY := (-ed.PanY) / step
+	maxTX := (r.Dx() - ed.PanX) / step
+	maxTY := (r.Dy() - ed.PanY) / step
 	if minTX < 0 {
 		minTX = 0
 	}
@@ -247,23 +274,61 @@ func drawPlayFlowers(c *ui.Context, r image.Rectangle, ed *Editor, t float64, z 
 				if src.Max.X > ed.Tileset.Bounds().Max.X || src.Max.Y > ed.Tileset.Bounds().Max.Y {
 					continue
 				}
-				sx := r.Min.X + ed.PanX + tx*16*z
-				sy := r.Min.Y + ed.PanY + ty*16*z
-				ui.DrawSubImage(c.Ops(), ed.Tileset, src, image.Rect(sx, sy, sx+16*z, sy+16*z), !smooth)
+				sx := r.Min.X + ed.PanX + tx*step
+				sy := r.Min.Y + ed.PanY + ty*step
+				ui.DrawSubImage(c.Ops(), ed.Tileset, src, image.Rect(sx, sy, sx+step, sy+step), !smooth)
 			}
 		}
 	}
 }
 
-func drawObjects(c *ui.Context, r image.Rectangle, ed *Editor, z int, opt RenderOptions) {
+func drawObjects(c *ui.Context, r image.Rectangle, ed *Editor, z float64, opt RenderOptions) {
+	reach, near := r.Inset(-Scaled(2048, z)), r.Inset(-Scaled(128, z))
+	visible := func(o levelfmt.Object) (image.Point, bool) {
+		at := ed.ObjectOrigin(o, r, z)
+		return at, at.In(reach) && (at.In(near) || ScaledRect(ObjectBounds(o), z).Add(at).Overlaps(r))
+	}
+	draw := func(o levelfmt.Object) {
+		if at, ok := visible(o); ok {
+			DrawObject(c, at, o, z, opt)
+		}
+	}
+	if opt.Actor == nil {
+		for _, o := range ed.Level.Objects {
+			draw(o)
+		}
+		return
+	}
+	type item struct {
+		o     levelfmt.Object
+		depth float64
+	}
+	var sorted []item
 	for _, o := range ed.Level.Objects {
-		DrawObject(c, ed.ObjectOrigin(o, r, z), o, z, opt)
+		if _, ok := visible(o); ok && (o.Type == levelfmt.ObjNPC || o.Type == levelfmt.ObjBaddy) {
+			sorted = append(sorted, item{o, objectDepth(ed.Placed(o))})
+		} else {
+			draw(o)
+		}
+	}
+	slices.SortStableFunc(sorted, func(a, b item) int { return cmp.Or(cmp.Compare(a.depth, b.depth), cmp.Compare(a.o.X, b.o.X)) })
+	actor := opt.Actor
+	for _, s := range sorted {
+		if actor != nil && s.depth > opt.ActorDepth {
+			actor()
+			actor = nil
+		}
+		draw(s.o)
+	}
+	if actor != nil {
+		actor()
 	}
 }
 
 // ObjectOrigin is the screen point of an object's position inside the viewport r.
-func (ed *Editor) ObjectOrigin(o levelfmt.Object, r image.Rectangle, z int) image.Point {
-	return image.Pt(r.Min.X+ed.PanX+int(o.X*16)*z, r.Min.Y+ed.PanY+int(o.Y*16)*z+ed.TerrainOffset(int(o.X), int(o.Y))*z)
+func (ed *Editor) ObjectOrigin(o levelfmt.Object, r image.Rectangle, z float64) image.Point {
+	o = ed.Placed(o)
+	return image.Pt(r.Min.X+ed.PanX+Scaled(int(o.X*16), z), r.Min.Y+ed.PanY+Scaled(int(o.Y*16), z)+Scaled(ed.TerrainOffset(int(o.X), int(o.Y)), z))
 }
 
 // TilesetRender draws the tileset palette and returns the clicked tile index.
@@ -309,7 +374,7 @@ func (ed *Editor) TileIndexAt(x, y, zoom, scroll int) int {
 	if tx >= tpr || ty >= ed.Tileset.Bounds().Dy()/16 {
 		return -1
 	}
-	return ty*tpr + tx
+	return ty*ed.TileColumns() + tx
 }
 
 // TilePreview draws one tile.

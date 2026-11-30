@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"maps"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -11,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/MorenoLand/GScript.Suite2/assets"
 	"github.com/MorenoLand/GScript.Suite2/theme"
@@ -64,9 +66,23 @@ func Sunken(ops *op.Ops, r image.Rectangle, fill, light, dark color.NRGBA) {
 	Fill(ops, image.Rect(r.Max.X-1, r.Min.Y, r.Max.X, r.Max.Y), light)
 }
 
+// Bevel paints a button body lit from its fill and shaded from its edge color, raised until pressed.
+func Bevel(ops *op.Ops, r image.Rectangle, fill, edge color.NRGBA, pressed bool) {
+	fill = theme.Map(fill)
+	paintEdge, light, dark := Raised, theme.Mix(fill, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, 0.2), theme.Mix(theme.Map(edge), color.NRGBA{A: 255}, 0.55)
+	if pressed {
+		paintEdge = Sunken
+	}
+	paintEdge(ops, r, fill, light, dark)
+}
+
 // DrawImage paints img into r.
 func DrawImage(ops *op.Ops, img image.Image, r image.Rectangle, nearest bool) {
 	if img == nil || r.Empty() {
+		return
+	}
+	if b := img.Bounds(); nearest && shrinks(b, r) && assets.Retained(img) {
+		drawShrunk(ops, img, b, r)
 		return
 	}
 	defer clip.Rect(r).Push(ops).Pop()
@@ -87,6 +103,10 @@ func DrawSubImage(ops *op.Ops, img image.Image, src, dst image.Rectangle, neares
 	}
 	retained := assets.Retained(img)
 	if retained && nearest && src.In(img.Bounds()) {
+		if shrinks(src, dst) {
+			drawShrunk(ops, img, src, dst)
+			return
+		}
 		DrawImageOp(ops, imageOp(img), src.Sub(img.Bounds().Min), dst, true)
 		return
 	}
@@ -113,10 +133,35 @@ type cropKey struct {
 	src image.Rectangle
 }
 
+type shrinkKey struct {
+	img  image.Image
+	src  image.Rectangle
+	size image.Point
+}
+
 var (
-	imageOps = map[image.Image]paint.ImageOp{}
-	cropOps  = map[cropKey]paint.ImageOp{}
+	imageOps  = map[image.Image]paint.ImageOp{}
+	cropOps   = map[cropKey]paint.ImageOp{}
+	shrinkOps = map[shrinkKey]paint.ImageOp{}
 )
+
+func shrinks(src, dst image.Rectangle) bool { return dst.Dx() < src.Dx() && dst.Dy() < src.Dy() }
+
+// drawShrunk paints a cached copy of src resized to dst, because a scaled draw costs a GPU path every frame.
+func drawShrunk(ops *op.Ops, img image.Image, src, dst image.Rectangle) {
+	key := shrinkKey{img, src, dst.Size()}
+	cached, ok := shrinkOps[key]
+	if !ok {
+		small := image.NewRGBA(image.Rectangle{Max: key.size})
+		xdraw.NearestNeighbor.Scale(small, small.Rect, img, src, xdraw.Src, nil)
+		if len(shrinkOps) >= 16384 {
+			clear(shrinkOps)
+		}
+		cached = paint.NewImageOp(small)
+		shrinkOps[key] = cached
+	}
+	DrawImageOp(ops, cached, image.Rectangle{Max: key.size}, dst, true)
+}
 
 // Forget releases a replaced image and its cached uploads.
 func Forget(img image.Image) {
@@ -127,6 +172,7 @@ func Forget(img image.Image) {
 			delete(cropOps, key)
 		}
 	}
+	maps.DeleteFunc(shrinkOps, func(key shrinkKey, _ paint.ImageOp) bool { return key.img == img })
 }
 
 func imageOp(img image.Image) paint.ImageOp {

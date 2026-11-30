@@ -25,7 +25,7 @@ func (a *App) rightPressLevel(ed *level.Editor, canvas image.Rectangle, info ui.
 		}
 	}
 	if i := slices.IndexFunc(ed.Level.Objects, func(o levelfmt.Object) bool {
-		return o.Type == levelfmt.ObjLink && abs.In(objectScreenRect(ed, o, canvas, ed.Zoom))
+		return o.Type == levelfmt.ObjLink && abs.In(objectScreenRect(ed, o, canvas, ed.Scale()))
 	}); i >= 0 {
 		edit(i)
 		return false
@@ -36,7 +36,7 @@ func (a *App) rightPressLevel(ed *level.Editor, canvas image.Rectangle, info ui.
 		}
 		return false
 	}
-	if idx := a.objectIndexAt(ed, abs, canvas, ed.Zoom); idx >= 0 {
+	if idx := a.objectIndexAt(ed, abs, canvas, ed.Scale()); idx >= 0 {
 		if o := ed.Level.Objects[idx]; o.Type == levelfmt.ObjNPC && !zeldaBlocked(ed, "placeNPC") {
 			o.ID = ""
 			a.pendingClone, a.pendingBuiltin, a.stampArmed = o, "clone", false
@@ -79,7 +79,7 @@ func (a *App) pickTile(ed *level.Editor, tile int) {
 	if ed.Tileset == nil {
 		return
 	}
-	cols, cell := max(1, ed.Tileset.Bounds().Dx()/16), max(1, int(16*a.tilesetZoom))
+	cols, cell := ed.TileColumns(), max(1, int(16*a.tilesetZoom))
 	col, row := tile%cols, tile/cols
 	a.paletteSel = image.Rect(col, row, col+1, row+1)
 	reveal := func(scroll *int, at, view int) {

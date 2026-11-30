@@ -209,11 +209,11 @@ func (a *App) handleLinkPickCanvas(ed *level.Editor, canvas image.Rectangle, inf
 }
 
 func (a *App) drawLinkDrag(c *ui.Context, canvas image.Rectangle, ed *level.Editor, lp *linkPickState) {
-	z := max(1, ed.Zoom)
-	x1 := canvas.Min.X + min(lp.sx, lp.ex)*16*z + ed.PanX
-	y1 := canvas.Min.Y + min(lp.sy, lp.ey)*16*z + ed.PanY
-	x2 := canvas.Min.X + (max(lp.sx, lp.ex)+1)*16*z + ed.PanX
-	y2 := canvas.Min.Y + (max(lp.sy, lp.ey)+1)*16*z + ed.PanY
+	cell := level.Scaled(16, ed.Scale())
+	x1 := canvas.Min.X + min(lp.sx, lp.ex)*cell + ed.PanX
+	y1 := canvas.Min.Y + min(lp.sy, lp.ey)*cell + ed.PanY
+	x2 := canvas.Min.X + (max(lp.sx, lp.ex)+1)*cell + ed.PanX
+	y2 := canvas.Min.Y + (max(lp.sy, lp.ey)+1)*cell + ed.PanY
 	r := image.Rect(x1, y1, x2, y2)
 	ui.MarkRect("link.dragRect", r)
 	ui.Fill(c.Ops(), r, color.NRGBA{R: 255, G: 220, A: 46})
@@ -273,8 +273,7 @@ func (a *App) drawLinkHelper(c *ui.Context, window image.Rectangle) {
 		if info.Hover {
 			bg = color.NRGBA{R: uint8(min(255, int(bg.R)+16)), G: uint8(min(255, int(bg.G)+16)), B: uint8(min(255, int(bg.B)+16)), A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, border)
+		ui.Bevel(c.Ops(), br, bg, border, info.Pressed && info.Hover)
 		if ic != nil {
 			tw := c.Fonts.Measure(c.Gtx, label, 12, "chevyray", 1<<20, ui.AlignStart).X
 			x := br.Min.X + (br.Dx()-dp(12)-dp(4)-tw)/2
@@ -374,8 +373,7 @@ func (a *App) drawLinkConfirm(c *ui.Context, window image.Rectangle, lp *linkPic
 		if info.Hover {
 			bg = color.NRGBA{R: uint8(min(255, int(bg.R)+16)), G: uint8(min(255, int(bg.G)+16)), B: uint8(min(255, int(bg.B)+16)), A: 255}
 		}
-		ui.Fill(c.Ops(), br, bg)
-		ui.Stroke(c.Ops(), br, 1, border)
+		ui.Bevel(c.Ops(), br, bg, border, info.Pressed && info.Hover)
 		c.TextMid(br, label, 12, fg, ui.AlignCenter)
 		reg()
 		return info.Clicked

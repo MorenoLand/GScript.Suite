@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -388,7 +389,7 @@ func (a *App) handleKey(ke key.Event) {
 			return
 		}
 	}
-	if !a.playMode && ke.State == key.Press && ke.Name == key.NameEscape && (a.floatEd != nil || a.stampArmed) && !a.anyModal() {
+	if !a.playMode && ke.State == key.Press && (ke.Name == key.NameEscape || a.floatEd != nil && (ke.Name == key.NameDeleteForward || ke.Name == key.NameDeleteBackward)) && (a.floatEd != nil || a.stampArmed) && !a.anyModal() {
 		if a.floatEd != nil {
 			a.cancelFloatingStamp()
 		} else {
@@ -509,17 +510,17 @@ func (a *App) handleKey(ke key.Event) {
 			if ke.Name == "N" {
 				a.playNoclip = !a.playNoclip
 			}
-			if a.playSignOpen {
-				if isPlayActionKey(ke.Name) && !a.playMoveWasDown {
-					a.playMoveWasDown = true
-					a.advancePlaySign()
-					return
-				}
+			reading := a.playSignOpen
+			if reading && ke.Name == "M" {
+				a.closePlaySign()
+			} else if reading && isPlayActionKey(ke.Name) && !a.playMoveWasDown {
+				a.playMoveWasDown = true
+				a.advancePlaySign(ke.Name == key.NameUpArrow || ke.Name == "W")
 			}
-			if !a.playSignOpen && !(a.levelKeyIs(ke, "hide") && a.tryPlayHide()) && a.levelKeyIs(ke, "grab") {
+			if !reading && !(a.levelKeyIs(ke, "hide") && a.tryPlayHide()) && a.levelKeyIs(ke, "grab") {
 				a.tryPlayGrab()
 			}
-			if ke.Name == "F" && !a.playSignOpen {
+			if ke.Name == "F" && !reading {
 				if a.playCarrying != "" {
 					a.throwPlayObject()
 				} else if !a.objectPickup || !a.tryLiftPlayObject() {
@@ -530,7 +531,7 @@ func (a *App) handleKey(ke key.Event) {
 				a.pinLinkDestination()
 				return
 			}
-			if ke.Name == key.NameSpace && !a.playSignOpen {
+			if ke.Name == key.NameSpace && !reading {
 				if a.playCarrying != "" {
 					a.throwPlayObject()
 				} else {
@@ -700,20 +701,15 @@ func (a *App) togglePlay() {
 		}
 		playH := a.winH - titleH - 83
 		playW := a.winW
-		zoom := ed.Zoom
-		if zoom < 1 {
-			zoom = 1
-		}
-		spawnX := float64(playW/2-ed.PanX) / float64(zoom)
-		spawnY := float64(playH/2-ed.PanY) / float64(zoom)
+		zoom := ed.Scale()
+		spawnX := float64(playW/2-ed.PanX) / zoom
+		spawnY := float64(playH/2-ed.PanY) / zoom
 		a.playX = spawnX + 24
 		a.playY = spawnY + 25
 		a.playZoom = zoom
 		a.playDir = 2
 		a.playStart = a.lastFrame
 		a.playNickTimer = 5
-		a.playShowGrid = true
-		a.playSnap = true
 		a.playMouseTile, a.playBypass = false, false
 		a.playingLevel = ed
 		a.playGani = a.pGani(0, "idle.gani")
@@ -728,10 +724,11 @@ func (a *App) togglePlay() {
 		a.playSignLines = nil
 		a.playSignPage = 0
 		a.playSignOpen = false
-		a.playSignLock = false
 		a.playMoveWasDown = false
 		a.playTouchTimer = 0
 		a.playNPCLock = -1
+		a.playLetters = playImage("letters.png")
+		a.enterPlayLetters(ed)
 		a.playChatOpen = false
 		a.playChatText = ""
 		a.playChatHistory = nil
@@ -760,21 +757,22 @@ func (a *App) drawPlay(c *ui.Context, r image.Rectangle) {
 	}
 	a.stepPlay(c, ed)
 	zoom := a.playZoom
-	if zoom < 1 {
+	if zoom <= 0 {
 		zoom = 1
 	}
 	oldPanX, oldPanY := ed.PanX, ed.PanY
 	oldZoom := ed.Zoom
 	ed.Zoom = zoom
-	ed.PanX = r.Dx()/2 - int(a.playX)*zoom
-	ed.PanY = r.Dy()/2 - int(a.playY)*zoom
+	raise := int(a.playLift(ed) * zoom)
+	ed.PanX = r.Dx()/2 - level.Scaled(int(a.playX), zoom)
+	ed.PanY = r.Dy()/2 - level.Scaled(int(a.playY), zoom) + raise
 	ui.Fill(c.Ops(), r, a.voidColor)
 	sel := level.Selection{}
-	level.Render(c, r, ed, level.RenderOptions{ShowGrid: a.playShowGrid, ShowLinks: false, ShowSigns: true, ShowNPCs: true, Selection: &sel, Void: a.voidColor, PlayFlowers: a.playFlowers, FlowerTime: a.playFlowersTime, ShowPlaceholders: a.showPlaceholders, GifAnimations: a.gifAnimations, GifTime: float64(c.Gtx.Now.UnixNano()) / 1e9, NickSize: a.nickFontSize, ChatSize: a.chatFontSize})
-	raise := int(a.playLift(ed) * float64(zoom))
-	ed.PanY -= raise
-	a.drawPlayPlayer(c, r, ed, zoom)
-	ed.PanY += raise
+	level.Render(c, r, ed, level.RenderOptions{ShowGrid: ed.ShowGrid, ShowNPCs: true, Selection: &sel, Void: a.voidColor, PlayFlowers: a.playFlowers, FlowerTime: a.playFlowersTime, GifAnimations: a.gifAnimations, GifTime: float64(c.Gtx.Now.UnixNano()) / 1e9, NickSize: a.nickFontSize, ChatSize: a.chatFontSize, ActorDepth: a.playY + 23, Actor: func() {
+		ed.PanY -= raise
+		a.drawPlayPlayer(c, r, ed, zoom)
+		ed.PanY += raise
+	}})
 	a.drawPlayEffects(c, r, ed, zoom)
 	// Name label above the player matches the play-mode canvas label.
 	if a.playNickTimer > 0 {
@@ -782,22 +780,22 @@ func (a *App) drawPlay(c *ui.Context, r image.Rectangle) {
 		if nickBase <= 0 {
 			nickBase = 20
 		}
-		nickSize := nickBase * zoom
+		nickSize := level.Scaled(nickBase, zoom)
 		nick := a.player.Nick
 		if nick == "" {
 			nick = "unknown"
 		}
 		nh := c.Fonts.Measure(c.Gtx, nick, unit.Sp(nickSize), "TempusSansITC", 1<<20, ui.AlignStart).Y
 		nw := c.Fonts.Measure(c.Gtx, nick, unit.Sp(nickSize), "TempusSansITC", 1<<20, ui.AlignStart).X
-		nx, nickTop := r.Min.X+ed.PanX+int(a.playX*float64(zoom))-nw/2, r.Min.Y+ed.PanY-raise+int((a.playY+25.5)*float64(zoom))-max(0, nh-int(nickSize))*3/4
+		nx, nickTop := r.Min.X+ed.PanX+int(a.playX*zoom)-nw/2, r.Min.Y+ed.PanY-raise+int((a.playY+25.5)*zoom)-max(0, nh-int(nickSize))*3/4
 		nr := image.Rect(nx, nickTop, nx+nw+8, nickTop+nh)
 		c.TextFont(image.Rect(nr.Min.X+2, nr.Min.Y+2, nr.Max.X+2, nr.Max.Y+2), nick, unit.Sp(nickSize), "TempusSansITC", color.NRGBA{R: 20, G: 40, B: 200, A: 255}, ui.AlignStart)
 		c.TextFont(nr, nick, unit.Sp(nickSize), "TempusSansITC", color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 255}, ui.AlignStart)
 		c.TextFont(image.Rect(nr.Min.X+1, nr.Min.Y, nr.Max.X+1, nr.Max.Y), nick, unit.Sp(nickSize), "TempusSansITC", color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 255}, ui.AlignStart)
 	}
 	if a.playChatMsg != "" {
-		chatSize := max(8.0, float64(a.chatFontSize)*float64(zoom))
-		baseline := r.Min.Y + r.Dy()/2 - 23*zoom - 16 - raise
+		chatSize := max(8.0, float64(a.chatFontSize)*zoom)
+		baseline := r.Min.Y + r.Dy()/2 - level.Scaled(23, zoom) - 16
 		nh := c.Fonts.Measure(c.Gtx, a.playChatMsg, unit.Sp(chatSize), "TempusSansITC", 1<<20, ui.AlignStart).Y
 		ny := baseline - nh
 		nw := c.Fonts.Measure(c.Gtx, a.playChatMsg, unit.Sp(chatSize), "TempusSansITC", 1<<20, ui.AlignStart).X
@@ -805,33 +803,22 @@ func (a *App) drawPlay(c *ui.Context, r image.Rectangle) {
 		c.TextFont(image.Rect(nx+2, ny+2, nx+nw+2, ny+nh+2), a.playChatMsg, unit.Sp(chatSize), "TempusSansITC", color.NRGBA{R: 20, G: 40, B: 200, A: 255}, ui.AlignStart)
 		c.TextFont(image.Rect(nx, ny, nx+nw, ny+nh), a.playChatMsg, unit.Sp(chatSize), "TempusSansITC", color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 255}, ui.AlignStart)
 	}
-	// Canvas controls overlay: grid, centre view, snap.
-	ctrl := func(id string, idx int, iconName string, active bool) bool {
-		cell := c.Gtx.Metric.Dp(unit.Dp(34))
-		gap := c.Gtx.Metric.Dp(unit.Dp(4))
-		rr := image.Rect(r.Min.X+gap+idx*(cell+gap), r.Min.Y+gap, r.Min.X+gap+idx*(cell+gap)+cell, r.Min.Y+gap+cell)
-		info, reg := a.area(id).Update(c.Gtx, rr, pointer.CursorPointer)
-		fill := c.Th.PanelHeader
-		if active {
-			fill = color.NRGBA{R: 0x88, G: 0x88, B: 0x88, A: 0xff}
-		}
-		ui.Raised(c.Ops(), rr, fill, c.Th.BorderLight, c.Th.Border)
-		if active {
-			ui.Stroke(c.Ops(), rr, 1, color.NRGBA{R: 0x4a, G: 0x9e, B: 0xff, A: 0xff})
-		}
-		is := c.Gtx.Metric.Dp(unit.Dp(16))
-		ui.DrawIcon(c.Ops(), a.icon(iconName, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}), image.Rect(rr.Min.X+(cell-is)/2, rr.Min.Y+(cell-is)/2, rr.Min.X+(cell-is)/2+is, rr.Min.Y+(cell-is)/2+is))
-		reg()
-		return info.Clicked
+	// Canvas controls overlay: grid and snap.
+	ov := c.Gtx.Metric.Dp(unit.Dp(34))
+	grid := image.Rect(r.Min.X+4, r.Min.Y+4, r.Min.X+4+ov, r.Min.Y+4+ov)
+	if c.Button(a.bs("playGrid"), grid, "", ui.ButtonOptions{Kind: ui.ButtonToolbar, Icon: assets.IconTinted("th", 32, iconWhite), IconSize: 16, Tooltip: a.levelTip("Toggle Grid", "toggleGrid")}) {
+		ed.ShowGrid = !ed.ShowGrid
 	}
-	if ctrl("playGrid", 0, "th", a.playShowGrid) {
-		a.playShowGrid = !a.playShowGrid
-	}
-	ctrl("playCenter", 1, "crosshairs", false)
-	if ctrl("playSnap", 2, "magnet", a.playSnap) {
-		a.playSnap = !a.playSnap
+	if c.Button(a.bs("playSnap"), grid.Add(image.Pt(ov+4, 0)), "", ui.ButtonOptions{Kind: ui.ButtonToolbar, Icon: assets.IconTinted("magnet", 32, iconWhite), IconSize: 16, Active: ed.Snap, ActiveFill: color.NRGBA{R: 0x88, G: 0x88, B: 0x88, A: 0xff}, Tooltip: a.levelTip("Snap to Grid", "snapGrid")}) {
+		ed.Snap = !ed.Snap
 	}
 	a.drawPlayStatus(c, r, ed, zoom)
+	pass := pointer.PassOp{}.Push(c.Ops())
+	wheel, _ := a.area("playCanvas").Update(c.Gtx, r, pointer.CursorDefault)
+	pass.Pop()
+	if wheel.Scroll.Y != 0 {
+		a.playZoom = level.ZoomStep(zoom, sign(wheel.Scroll.Y))
+	}
 	ed.PanX, ed.PanY = oldPanX, oldPanY
 	ed.Zoom = oldZoom
 }
@@ -887,38 +874,38 @@ func (a *App) updatePlay(ed *level.Editor, dt float64) {
 	moving := dx != 0 || dy != 0
 	blocked := false
 	if moving && !a.playSignOpen && a.playFreezeTimer <= 0 {
+		oldX, oldY := a.playX, a.playY
+		if dx != 0 {
+			if a.canPlayMove(ed, a.playX+dx, a.playY) {
+				a.cornerSlide(ed, dx, 0, true, dx, dy)
+				a.playX += dx
+			} else {
+				a.cornerSlide(ed, dx, 0, false, dx, dy)
+			}
+		}
+		if dy != 0 {
+			if a.canPlayMove(ed, a.playX, a.playY+dy) {
+				a.cornerSlide(ed, 0, dy, true, dx, dy)
+				a.playY += dy
+			} else if !a.cornerSlide(ed, 0, dy, false, dx, dy) {
+				for step, pixel := math.Abs(dy), math.Copysign(1, dy); step >= 1 && a.canPlayMove(ed, a.playX, a.playY+pixel); step-- {
+					a.playY += pixel
+				}
+			}
+		}
+		if a.playX == oldX && a.playY == oldY {
+			a.playMoving, blocked = false, true
+		}
+		a.playX = clampF(a.playX, 16, float64(ed.Level.Width*16-16))
+		a.playY = clampF(a.playY, 16, float64(ed.Level.Height*16-16))
 		if dy < 0 {
 			a.touchPlaySign(ed)
 		}
-		if !a.playSignOpen {
-			oldX, oldY := a.playX, a.playY
-			if dx != 0 {
-				if a.canPlayMove(ed, a.playX+dx, a.playY) {
-					a.cornerSlide(ed, dx, 0, true, dx, dy)
-					a.playX += dx
-				} else {
-					a.cornerSlide(ed, dx, 0, false, dx, dy)
-				}
-			}
-			if dy != 0 {
-				if a.canPlayMove(ed, a.playX, a.playY+dy) {
-					a.cornerSlide(ed, 0, dy, true, dx, dy)
-					a.playY += dy
-				} else {
-					a.cornerSlide(ed, 0, dy, false, dx, dy)
-				}
-			}
-			if a.playX == oldX && a.playY == oldY {
-				a.playMoving, blocked = false, true
-			}
-			a.playX = clampF(a.playX, 16, float64(ed.Level.Width*16-16))
-			a.playY = clampF(a.playY, 16, float64(ed.Level.Height*16-16))
-			if dy < 0 {
-				a.touchPlaySign(ed)
-			}
-			a.touchPlayNPC(ed)
-			a.checkPlayLinks(ed, moving)
-		}
+		a.touchPlayNPC(ed)
+		a.checkPlayLinks(ed, moving)
+	}
+	if a.playSignOpen {
+		a.playMoving, a.playGrabbing, a.playPushing, pulling = false, false, false, false
 	}
 	a.updatePush(blocked, dt)
 	a.updatePlayLift(dt)
@@ -927,13 +914,9 @@ func (a *App) updatePlay(ed *level.Editor, dt float64) {
 	if a.playFlowers {
 		a.playFlowersTime += dt
 	}
-	if a.playSignOpen {
-		a.playMoving = false
-	}
 	if !a.keyLeft && !a.keyRight && !a.keyUp && !a.keyDown {
 		a.playMoveWasDown = false
 		if !a.playSignOpen {
-			a.playSignLock = false
 			a.playNPCLock = -1
 		}
 	}
@@ -962,7 +945,7 @@ func clampF(v, lo, hi float64) float64 {
 	return v
 }
 
-func (a *App) drawPlayPlayer(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom int) {
+func (a *App) drawPlayPlayer(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom float64) {
 	an := a.playGaniAnim()
 	if an == nil {
 		return
@@ -982,8 +965,9 @@ func (a *App) drawPlayPlayer(c *ui.Context, r image.Rectangle, ed *level.Editor,
 	if a.player.Sword != "" {
 		an.Defaults["SWORD"] = a.player.Sword
 	}
-	sx := r.Min.X + ed.PanX + int((a.playX-24)*float64(zoom))
-	sy := r.Min.Y + ed.PanY + int((a.playY-25)*float64(zoom))
+	sx := r.Min.X + ed.PanX + int((a.playX-24)*zoom)
+	sy := r.Min.Y + ed.PanY + int((a.playY-25)*zoom)
+	a.playSignTop = sy + level.Scaled(48, zoom)
 	skip := map[string]bool{"ATTR1": a.player.Hat == "", "ATTR2": true, "ATTR3": true, "HORSE": true}
 	if a.player.Hat != "" {
 		an.Defaults["ATTR1"] = a.player.Hat
@@ -1124,7 +1108,7 @@ func (a *App) stepPlay(c *ui.Context, ed *level.Editor) {
 }
 
 // drawPlayStatus draws the debug overlay and the line at the bottom left, as in the reference player.
-func (a *App) drawPlayStatus(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom int) {
+func (a *App) drawPlayStatus(c *ui.Context, r image.Rectangle, ed *level.Editor, zoom float64) {
 	extra := a.drawPlayDebug(c, r, ed, zoom)
 	noclip := "OFF"
 	if a.playNoclip {
