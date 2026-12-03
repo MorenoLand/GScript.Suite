@@ -59,6 +59,7 @@ type levelGenTool struct {
 	Prefix       string
 	Links        bool
 	GenStatus    string
+	Preview      lgPreview
 }
 
 type gmapGenTool struct {
@@ -248,16 +249,22 @@ func (a *App) drawLevelGen(c *ui.Context, r image.Rectangle) {
 			g.ShowGrid, g.dirty = !g.ShowGrid, true
 		}
 	})
+	if c.Button(a.bs("lgPreview"), image.Rect(x, y, x+66, y+24), "Preview", ui.ButtonOptions{Kind: ui.ButtonSmall, PadX: 8, Active: g.Preview.Show, ActiveFill: color.NRGBA{R: 0x41, G: 0x69, B: 0xa8, A: 0xff}}) {
+		g.togglePreview(canvas.Dx())
+		focus()
+	}
+	ui.MarkRect("levelgen:lgPreview", image.Rect(x, y, x+66, y+24))
+	x += 72
 	if btn("lgInfo", "Info", 44) {
 		g.ShowInfo = true
 		g.ShowGenerate = false
 	}
 	// Right side status and zoom at the fixed live offsets.
 	levels := fmt.Sprintf("Levels: %d x %d", (g.W+63)/64, (g.H+63)/64)
-	ui.MarkRect("levelgen:levels", image.Rect(top.Min.X+772, y, top.Min.X+845, y+24))
-	c.TextMid(image.Rect(top.Min.X+772, y, top.Min.X+872, y+24), levels, 12, color.NRGBA{R: 0xaa, G: 0xaa, B: 0xaa, A: 0xff}, ui.AlignStart)
-	zout := image.Rect(top.Min.X+851, y, top.Min.X+914, y+24)
-	zin := image.Rect(top.Min.X+920, y, top.Min.X+984, y+24)
+	ui.MarkRect("levelgen:levels", image.Rect(top.Min.X+844, y, top.Min.X+917, y+24))
+	c.TextMid(image.Rect(top.Min.X+844, y, top.Min.X+944, y+24), levels, 12, color.NRGBA{R: 0xaa, G: 0xaa, B: 0xaa, A: 0xff}, ui.AlignStart)
+	zout := image.Rect(top.Min.X+923, y, top.Min.X+986, y+24)
+	zin := image.Rect(top.Min.X+992, y, top.Min.X+1056, y+24)
 	ui.MarkRect("levelgen:lgZoomOut", zout)
 	ui.MarkRect("levelgen:lgZoomIn", zin)
 	if c.Button(a.bs("lgZoomOut"), zout, "Zoom -", ui.ButtonOptions{Kind: ui.ButtonSmall, PadX: 6}) {
@@ -269,7 +276,7 @@ func (a *App) drawLevelGen(c *ui.Context, r image.Rectangle) {
 		focus()
 	}
 	zlabel := fmt.Sprintf("Zoom: %d%%", lgRound(g.Zoom*100))
-	c.TextMid(image.Rect(top.Min.X+990, y, top.Min.X+1090, y+24), zlabel, 12, color.NRGBA{R: 0xaa, G: 0xaa, B: 0xaa, A: 0xff}, ui.AlignStart)
+	c.TextMid(image.Rect(top.Min.X+1062, y, top.Min.X+1162, y+24), zlabel, 12, color.NRGBA{R: 0xaa, G: 0xaa, B: 0xaa, A: 0xff}, ui.AlignStart)
 
 	palRow := image.Rect(r.Min.X, top.Max.Y, r.Max.X, top.Max.Y+41)
 	ui.Fill(c.Ops(), palRow, color.NRGBA{R: 0x25, G: 0x25, B: 0x25, A: 0xff})
@@ -312,8 +319,15 @@ func (a *App) drawLevelGen(c *ui.Context, r image.Rectangle) {
 
 	ui.MarkRect("levelgen.canvas", canvas)
 	ui.Fill(c.Ops(), canvas, color.NRGBA{R: 0x32, G: 0x32, B: 0x32, A: 0xff})
-	a.levelGenInput(c, canvas)
-	g.draw(c.Ops(), canvas)
+	board := canvas
+	if g.Preview.Show {
+		board.Max.X = canvas.Min.X + canvas.Dx()/2
+	}
+	a.levelGenInput(c, board)
+	g.draw(c.Ops(), board)
+	if g.Preview.Show {
+		a.drawLevelGenPreview(c, image.Rect(board.Max.X, canvas.Min.Y, canvas.Max.X, canvas.Max.Y))
+	}
 	if g.dirty && !g.painting && !g.panning {
 		a.saveLevelGenSession()
 	}

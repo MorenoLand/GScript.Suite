@@ -150,11 +150,11 @@ func decodeTile(pair string) (int, bool) {
 	if b1 < 0 || b2 < 0 {
 		return 0, false
 	}
-	g := (b1 << 6) + b2
-	tx := (g & 0xF) + 16*((g>>4)/32)
-	ty := (g >> 4) % 32
-	return ty*TilesPerRow + tx, true
+	return NWTile((b1 << 6) + b2), true
 }
+
+// NWTile converts a tile number as stored in .nw board data to a tileset index.
+func NWTile(g int) int { return (g>>4)%32*TilesPerRow + (g & 0xF) + 16*((g>>4)/32) }
 
 // EncodeNW serialises the level in GLEVNW01 format, matching the Suite's
 // saveToNW byte for byte.

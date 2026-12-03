@@ -84,7 +84,7 @@ func (g *levelGenTool) cellSize() float64 {
 	return math.Max(2, float64(400/max(g.W, g.H))*g.Zoom)
 }
 
-func (g *levelGenTool) changed() { g.dirty, g.stale = true, true }
+func (g *levelGenTool) changed() { g.dirty, g.stale, g.Preview.stale = true, true, true }
 
 func (g *levelGenTool) stepZoom(dir int, anchorX, anchorY float64) {
 	old := g.Zoom
@@ -321,7 +321,7 @@ func (g *levelGenTool) applySession(data []byte) bool {
 		g.PanY = *s.PanY
 	}
 	g.Zoom, g.ShowGrid = lgZoomFactors[g.ZoomLevel], s.ShowGrid == nil || *s.ShowGrid
-	g.Brush, g.FillTool, g.stale = clamp(s.SelectedPalette, 0, 11), s.Tool == "fill", true
+	g.Brush, g.FillTool, g.stale, g.Preview.stale = clamp(s.SelectedPalette, 0, 11), s.Tool == "fill", true, true
 	return true
 }
 
