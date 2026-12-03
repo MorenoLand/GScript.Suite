@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"maps"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"strings"
@@ -392,7 +393,7 @@ func (e *Editor) DrawTiles(ops *op.Ops, view image.Rectangle, origin image.Point
 	if e.Tileset == nil || area.Empty() {
 		return
 	}
-	size, detail := Scaled(chunkTiles*16, zoom), max(1, int(1/zoom))
+	size, detail := Scaled(chunkTiles*16, zoom), 1<<(bits.Len(uint(max(1, min(16, int(1/zoom)))))-1)
 	shown := image.Rect(area.Min.X/size, area.Min.Y/size, (area.Max.X-1)/size+1, (area.Max.Y-1)/size+1)
 	if e.chunks == nil {
 		e.chunks = map[image.Point]levelChunk{}

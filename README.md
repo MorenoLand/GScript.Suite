@@ -1,6 +1,4 @@
-# Native editor suite for animations and tile-based levels
-
-A Gani animation editor and a level editor in one interface, with world, particle and script tools. Runs natively on Windows, macOS and Linux, and in the browser as WebAssembly. Loosely based on Stefan/39sters level editor work.
+This is a Gani animation editor and a level editor in one interface, with world, particle and script tools. Runs natively on Windows, macOS and Linux, and in the browser as WebAssembly. Loosely based on Stefan/39sters level editor work.
 
 ![Level editor with a level and tileset open](docs/screenshot.png)
 

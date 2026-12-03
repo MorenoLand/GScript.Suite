@@ -90,6 +90,24 @@ func levelGenGmapName(prefix string) string {
 }
 
 func paintLevelGenWorld(g *levelGenTool) [][]int {
+	w, h, world := g.W, g.H, paintLevelGenTiles(g)
+	cols, rows := w/64, h/64
+	levels := make([][]int, cols*rows)
+	for i := range levels {
+		levels[i] = make([]int, 4096)
+		for j := range levels[i] {
+			levels[i][j] = 0x7ff
+		}
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			levels[(y/64)*cols+x/64][(y%64)*64+x%64] = world[y*w+x]
+		}
+	}
+	return levels
+}
+
+func paintLevelGenTiles(g *levelGenTool) []int {
 	w, h := g.W, g.H
 	source := append([]lgRGB(nil), g.Grid...)
 	working := append([]lgRGB(nil), source...)
@@ -527,20 +545,7 @@ func paintLevelGenWorld(g *levelGenTool) [][]int {
 	}
 	renderOverlay(overlay(trees), lgTreePatterns())
 	renderOverlay(overlay(sandOverlay), lgSandPatterns())
-	cols, rows := w/64, h/64
-	levels := make([][]int, cols*rows)
-	for i := range levels {
-		levels[i] = make([]int, 4096)
-		for j := range levels[i] {
-			levels[i][j] = 0x7ff
-		}
-	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			levels[(y/64)*cols+x/64][(y%64)*64+x%64] = world[y*w+x]
-		}
-	}
-	return levels
+	return world
 }
 
 type lgOverlayPatterns struct {
