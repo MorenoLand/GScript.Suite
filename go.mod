@@ -6,7 +6,7 @@ require (
 	gioui.org v0.10.3
 	github.com/ncruces/zenity v0.10.15
 	github.com/oligo/gvcode v0.8.2
-	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261103
+	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261123
 	golang.org/x/image v0.47.0
 )
 
